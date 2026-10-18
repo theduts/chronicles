@@ -316,7 +316,12 @@ public class CampaignService {
 
         campaignInviteService.enrollPlayer(campaign, user);
 
-        return toResponse(campaign, user);
+        // acceptPendingFor limpa o contexto de persistência (clearAutomatically): sem recarregar, o dm lazy da
+        // campanha fica desanexado e toResponse lança LazyInitializationException fora de um teste @Transactional.
+        Campaign enrolled = campaignRepository.findById(campaign.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
+        return toResponse(enrolled, user);
     }
 
     @Transactional

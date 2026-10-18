@@ -10,7 +10,14 @@ export interface ProblemDetailBody {
   retryAfterSeconds?: number;
 }
 
-let rateLimitInterval: ReturnType<typeof setInterval> | null = null;
+// Um intervalo por id de toast: o toast do login e o do /join não cancelam um ao outro.
+const rateLimitIntervals = new Map<string, ReturnType<typeof setInterval>>();
+
+const DEFAULT_RATE_LIMIT_TOAST_ID = 'rate-limit-toast';
+
+function defaultRateLimitMessage(countdown: string): string {
+  return `Muitas tentativas de login. Tente novamente em ${countdown}.`;
+}
 
 function formatCountdown(totalSeconds: number): string {
   const clampedSeconds = Math.min(Math.max(0, totalSeconds), 3599);
@@ -34,51 +41,68 @@ export function showApiErrorToast(error: unknown): void {
   toast.error(message);
 }
 
-export function showRateLimitToast(retryAfterSeconds: number): void {
-  const toastId = 'rate-limit-toast';
-
-  if (rateLimitInterval) {
-    clearInterval(rateLimitInterval);
-    rateLimitInterval = null;
+export function getRetryAfterSeconds(error: unknown): number {
+  if (!axios.isAxiosError(error)) {
+    return 60;
   }
+  // axios deixa os nomes dos headers em minúsculas
+  const headerVal = error.response?.headers?.['retry-after'];
+  const parsedHeader = headerVal ? parseInt(String(headerVal), 10) : NaN;
+  const bodySeconds = Number((error.response?.data as ProblemDetailBody | undefined)?.retryAfterSeconds);
+  if (!isNaN(parsedHeader) && parsedHeader > 0) {
+    return parsedHeader;
+  }
+  if (!isNaN(bodySeconds) && bodySeconds > 0) {
+    return bodySeconds;
+  }
+  return 60;
+}
+
+export interface RateLimitToastOptions {
+  id?: string;
+  message?: (countdown: string) => string;
+}
+
+export function showRateLimitToast(retryAfterSeconds: number, options?: RateLimitToastOptions): void {
+  const toastId = options?.id ?? DEFAULT_RATE_LIMIT_TOAST_ID;
+  const buildMessage = options?.message ?? defaultRateLimitMessage;
+
+  const stopInterval = () => {
+    const running = rateLimitIntervals.get(toastId);
+    if (running) {
+      clearInterval(running);
+      rateLimitIntervals.delete(toastId);
+    }
+  };
+
+  // Mesma id: reinicia a contagem daquele toast sem duplicá-lo
+  stopInterval();
 
   let remaining = Math.max(1, retryAfterSeconds);
 
-  toast.info(`Muitas tentativas de login. Tente novamente em ${formatCountdown(remaining)}.`, {
+  toast.info(buildMessage(formatCountdown(remaining)), {
     id: toastId,
     duration: (remaining + 2) * 1000,
-    onDismiss: () => {
-      if (rateLimitInterval) {
-        clearInterval(rateLimitInterval);
-        rateLimitInterval = null;
-      }
-    },
-    onAutoClose: () => {
-      if (rateLimitInterval) {
-        clearInterval(rateLimitInterval);
-        rateLimitInterval = null;
-      }
-    }
+    onDismiss: stopInterval,
+    onAutoClose: stopInterval,
   });
 
-  rateLimitInterval = setInterval(() => {
+  const interval = setInterval(() => {
     remaining -= 1;
     if (remaining <= 0) {
-      if (rateLimitInterval) {
-        clearInterval(rateLimitInterval);
-        rateLimitInterval = null;
-      }
+      stopInterval();
       toast.info('Você já pode tentar novamente.', {
         id: toastId,
         duration: 3000
       });
     } else {
-      toast.info(`Muitas tentativas de login. Tente novamente em ${formatCountdown(remaining)}.`, {
+      toast.info(buildMessage(formatCountdown(remaining)), {
         id: toastId,
         duration: (remaining + 2) * 1000
       });
     }
   }, 1000);
+  rateLimitIntervals.set(toastId, interval);
 }
 
 export function extractFieldErrors(error: unknown): Record<string, string> | null {

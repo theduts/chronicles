@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
-import { showApiErrorToast } from '../hooks/useApiErrorToast';
+import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
 import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users } from 'lucide-react';
 import { Campaign } from '../types';
 import CustomSelect from './CustomSelect';
@@ -141,7 +141,8 @@ export default function CampaignsView({
 
   const joinCampaignMutation = useMutation({
     mutationFn: async (inviteCode: string) => {
-      const response = await api.post<Campaign>('/campaigns/join', { inviteCode });
+      // O modal trata todos os erros do /join (toast do bloqueio e mensagens inline): sem toast global duplicado
+      const response = await api.post<Campaign>('/campaigns/join', { inviteCode }, { skipGlobalErrorToast: true });
       return response.data;
     },
     onSuccess: (joinedCamp) => {
@@ -158,7 +159,20 @@ export default function CampaignsView({
       setJoinFeedback(null);
     },
     onError: (err: any) => {
-      const msg = err.response?.data?.detail || 'Código de convite inválido ou erro ao ingressar.';
+      const status = err.response?.status;
+      const detail: unknown = err.response?.data?.detail;
+      let msg: string;
+      if (status === 429) {
+        showRateLimitToast(getRetryAfterSeconds(err), {
+          id: 'join-rate-limit-toast',
+          message: (countdown) => 'Muitas tentativas com código inválido. Tente novamente em ' + countdown,
+        });
+        msg = 'Muitas tentativas com código inválido. Aguarde para tentar de novo.';
+      } else if (status === 409 && typeof detail === 'string' && detail.startsWith('Campanha cheia')) {
+        msg = 'Campanha cheia.';
+      } else {
+        msg = (typeof detail === 'string' && detail) || 'Código de convite inválido ou erro ao ingressar.';
+      }
       setJoinFeedback({ type: 'error', message: msg });
     },
   });
