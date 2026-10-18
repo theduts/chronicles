@@ -106,9 +106,29 @@ public class CampaignInviteService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este convite não está mais disponível.");
         }
 
+        Instant now = clock.instant();
+        if (!invite.getCreatedAt().plus(INVITE_TTL).isAfter(now)) {
+            throw new ResponseStatusException(HttpStatus.GONE,
+                    "Este convite expirou. Peça ao Mestre para convidar você de novo.");
+        }
+
         enrollPlayer(invite.getCampaign(), user);
 
         invite.setStatus(CampaignInviteStatus.ACCEPTED);
+        invite.setRespondedAt(now);
+        campaignInviteRepository.save(invite);
+    }
+
+    @Transactional
+    public void decline(UUID inviteId, User user) {
+        CampaignInvite invite = campaignInviteRepository.findByIdAndInviteeId(inviteId, user.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Convite não encontrado"));
+
+        if (invite.getStatus() != CampaignInviteStatus.PENDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Este convite não está mais disponível.");
+        }
+
+        invite.setStatus(CampaignInviteStatus.DECLINED);
         invite.setRespondedAt(clock.instant());
         campaignInviteRepository.save(invite);
     }

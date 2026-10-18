@@ -33,6 +33,7 @@ public class CampaignService {
     private final UserRepository userRepository;
     private final CharacterMapper characterMapper;
     private final ReviewTicketService reviewTicketService;
+    private final CampaignInviteService campaignInviteService;
 
     @Transactional(readOnly = true)
     public List<CampaignResponse> getCampaignsForUser(User user) {
@@ -217,13 +218,7 @@ public class CampaignService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Você já faz parte desta campanha");
         }
 
-        CampaignPlayer campaignPlayer = CampaignPlayer.builder()
-                .id(new CampaignPlayerId(campaign.getId(), user.getId()))
-                .campaign(campaign)
-                .user(user)
-                .build();
-
-        campaignPlayerRepository.save(campaignPlayer);
+        campaignInviteService.enrollPlayer(campaign, user);
 
         return toResponse(campaign, user);
     }

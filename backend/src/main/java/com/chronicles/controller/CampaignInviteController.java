@@ -51,4 +51,14 @@ public class CampaignInviteController {
         campaignInviteService.accept(inviteId, user);
         return ResponseEntity.noContent().build();
     }
+
+    @PostMapping("/invites/{inviteId}/decline")
+    @Operation(summary = "Recusar convite", description = "O convidado recusa o convite, sem necessidade de confirmação.")
+    public ResponseEntity<Void> decline(
+            @PathVariable UUID inviteId,
+            @AuthenticationPrincipal User user
+    ) {
+        campaignInviteService.decline(inviteId, user);
+        return ResponseEntity.noContent().build();
+    }
 }
