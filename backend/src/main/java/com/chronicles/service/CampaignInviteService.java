@@ -2,6 +2,7 @@ package com.chronicles.service;
 
 import com.chronicles.domain.*;
 import com.chronicles.dto.invite.InviteSentResponse;
+import com.chronicles.dto.invite.PendingInviteResponse;
 import com.chronicles.dto.invite.ReceivedInviteResponse;
 import com.chronicles.repository.CampaignInviteRepository;
 import com.chronicles.repository.CampaignPlayerRepository;
@@ -26,18 +27,22 @@ import java.util.UUID;
 public class CampaignInviteService {
 
     public static final Duration INVITE_TTL = Duration.ofHours(24);
+    public static final int MAX_PLAYERS_PER_CAMPAIGN = 10;
+    public static final int MAX_PENDING_INVITES_PER_CAMPAIGN = 10;
 
     private final CampaignRepository campaignRepository;
     private final CampaignPlayerRepository campaignPlayerRepository;
     private final CampaignInviteRepository campaignInviteRepository;
     private final UserRepository userRepository;
+    private final AdminAuditLogger adminAuditLogger;
+    private final InviteRateLimitService inviteRateLimitService;
     private final Clock clock;
 
     /**
      * Convida um usuário por e-mail. A resposta é sempre a mesma (uniforme) para e-mail cadastrado,
      * inexistente ou já convidado, para não revelar se uma conta existe (FR-INV-01).
      */
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public InviteSentResponse invite(UUID campaignId, String rawEmail, User actor) {
         Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
@@ -46,8 +51,28 @@ public class CampaignInviteService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode convidar jogadores");
         }
 
+        // D-21: toda tentativa autorizada conta, inclusive e-mail inexistente; a linha sobrevive aos 400/409 abaixo.
+        inviteRateLimitService.checkAndRecord(actor.getId());
+
+        Instant now = clock.instant();
+
+        // Limites que não dependem do alvo vêm antes da consulta ao usuário: o erro não revela se o e-mail existe.
+        if (campaignPlayerRepository.countByCampaignId(campaignId) >= MAX_PLAYERS_PER_CAMPAIGN) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Esta campanha já tem 10 jogadores. Remova um jogador para convidar mais.");
+        }
+        if (campaignInviteRepository.countByCampaignIdAndStatusAndCreatedAtAfter(
+                campaignId, CampaignInviteStatus.PENDING, now.minus(INVITE_TTL)) >= MAX_PENDING_INVITES_PER_CAMPAIGN) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Esta campanha já tem 10 convites pendentes. Cancele um convite ou aguarde a resposta.");
+        }
+
         String email = rawEmail == null ? "" : rawEmail.trim().toLowerCase(Locale.ROOT);
         Optional<User> target = userRepository.findByEmail(email);
+
+        // Auditoria de admin em campanha alheia (D-24, D-27): só ids, nunca o e-mail.
+        adminAuditLogger.logIfForeignAdmin("INVITE", actor, campaign, target.map(User::getId).orElse(null));
+
         if (target.isEmpty()) {
             return InviteSentResponse.uniform();
         }
@@ -61,12 +86,14 @@ public class CampaignInviteService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este usuário já é jogador da campanha.");
         }
 
-        Instant now = clock.instant();
         Optional<CampaignInvite> pending = campaignInviteRepository
                 .findFirstByCampaignIdAndInviteeIdAndStatus(campaignId, invitee.getId(), CampaignInviteStatus.PENDING);
         if (pending.isPresent() && pending.get().getCreatedAt().plus(INVITE_TTL).isAfter(now)) {
             return InviteSentResponse.uniform();
         }
+
+        // PENDING expirado vira CANCELLED antes do INSERT, para não violar o índice único parcial.
+        campaignInviteRepository.cancelExpiredPending(campaignId, invitee.getId(), now.minus(INVITE_TTL), now);
 
         campaignInviteRepository.save(CampaignInvite.builder()
                 .campaign(campaign)
@@ -77,6 +104,52 @@ public class CampaignInviteService {
                 .build());
 
         return InviteSentResponse.uniform();
+    }
+
+    @Transactional(readOnly = true)
+    public List<PendingInviteResponse> getPendingInvites(UUID campaignId, User actor) {
+        loadCampaignForDm(campaignId, actor, "Apenas o Mestre pode ver os convites pendentes");
+        Instant cutoff = clock.instant().minus(INVITE_TTL);
+        return campaignInviteRepository
+                .findAllByCampaignIdAndStatusAndCreatedAtAfterOrderByCreatedAtDesc(
+                        campaignId, CampaignInviteStatus.PENDING, cutoff)
+                .stream()
+                .map(invite -> PendingInviteResponse.builder()
+                        .id(invite.getId())
+                        .inviteeUserId(invite.getInvitee().getId())
+                        .inviteeName(invite.getInvitee().getDisplayName())
+                        .inviteeEmail(invite.getInvitee().getEmail())
+                        .createdAt(invite.getCreatedAt())
+                        .expiresAt(invite.getCreatedAt().plus(INVITE_TTL))
+                        .build())
+                .toList();
+    }
+
+    @Transactional
+    public void cancel(UUID campaignId, UUID inviteId, User actor) {
+        Campaign campaign = loadCampaignForDm(campaignId, actor, "Apenas o Mestre pode cancelar convites");
+
+        CampaignInvite invite = campaignInviteRepository.findByIdAndCampaignId(inviteId, campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Convite não encontrado"));
+
+        if (invite.getStatus() != CampaignInviteStatus.PENDING) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Este convite não está mais pendente.");
+        }
+
+        invite.setStatus(CampaignInviteStatus.CANCELLED);
+        invite.setRespondedAt(clock.instant());
+        campaignInviteRepository.save(invite);
+
+        adminAuditLogger.logIfForeignAdmin("CANCEL_INVITE", actor, campaign, invite.getInvitee().getId());
+    }
+
+    private Campaign loadCampaignForDm(UUID campaignId, User actor, String forbiddenMessage) {
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+        if (!campaign.getDm().getId().equals(actor.getId()) && actor.getRole() != Role.ROLE_ADMIN) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, forbiddenMessage);
+        }
+        return campaign;
     }
 
     @Transactional(readOnly = true)
@@ -112,11 +185,8 @@ public class CampaignInviteService {
                     "Este convite expirou. Peça ao Mestre para convidar você de novo.");
         }
 
+        // enrollPlayer já marca o convite como ACCEPTED (acceptPendingFor); não salvar a entidade de novo.
         enrollPlayer(invite.getCampaign(), user);
-
-        invite.setStatus(CampaignInviteStatus.ACCEPTED);
-        invite.setRespondedAt(now);
-        campaignInviteRepository.save(invite);
     }
 
     @Transactional
@@ -138,14 +208,27 @@ public class CampaignInviteService {
      */
     @Transactional
     public void enrollPlayer(Campaign campaign, User user) {
-        if (campaignPlayerRepository.existsByCampaignIdAndUserId(campaign.getId(), user.getId())) {
+        UUID campaignId = campaign.getId();
+        // Trava a linha da campanha antes de contar: aceites e joins simultâneos não passam de 10 jogadores (D-22).
+        Campaign locked = campaignRepository.findByIdForUpdate(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
+        if (campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId())) {
+            campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
             return;
         }
 
+        if (campaignPlayerRepository.countByCampaignId(campaignId) >= MAX_PLAYERS_PER_CAMPAIGN) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Campanha cheia.");
+        }
+
         campaignPlayerRepository.save(CampaignPlayer.builder()
-                .id(new CampaignPlayerId(campaign.getId(), user.getId()))
-                .campaign(campaign)
+                .id(new CampaignPlayerId(campaignId, user.getId()))
+                .campaign(locked)
                 .user(user)
                 .build());
+
+        // Qualquer convite PENDING do par (campanha, usuário) fica ACCEPTED (D-23).
+        campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
     }
 }

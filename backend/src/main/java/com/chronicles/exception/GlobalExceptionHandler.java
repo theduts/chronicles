@@ -103,6 +103,24 @@ public class GlobalExceptionHandler {
                 .body(problemDetail);
     }
 
+    // 429 genérico desta fase (convites e /join): mensagem e Retry-After vêm da exceção
+    @ExceptionHandler(RateLimitedActionException.class)
+    public ResponseEntity<ProblemDetail> handleRateLimitedAction(RateLimitedActionException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.TOO_MANY_REQUESTS,
+                ex.getDetail()
+        );
+        problemDetail.setTitle("Bloqueio Temporário");
+        problemDetail.setType(URI.create("https://chronicles.rpg/errors/rate-limited"));
+        problemDetail.setProperty("timestamp", Instant.now());
+        problemDetail.setProperty("retryAfterSeconds", ex.getRetryAfterSeconds());
+
+        return ResponseEntity
+                .status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(problemDetail);
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleGenericException(Exception ex) {
         ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(

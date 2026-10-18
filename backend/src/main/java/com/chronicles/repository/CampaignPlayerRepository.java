@@ -12,4 +12,5 @@ import java.util.UUID;
 public interface CampaignPlayerRepository extends JpaRepository<CampaignPlayer, CampaignPlayerId> {
     List<CampaignPlayer> findAllByCampaignId(UUID campaignId);
     boolean existsByCampaignIdAndUserId(UUID campaignId, UUID userId);
+    long countByCampaignId(UUID campaignId);
 }
