@@ -9,6 +9,7 @@ import com.chronicles.domain.jsonb.CharacterSheet;
 import com.chronicles.dto.character.CharacterRequest;
 import com.chronicles.dto.character.CharacterResponse;
 import com.chronicles.mapper.CharacterMapper;
+import com.chronicles.repository.CampaignPlayerRepository;
 import com.chronicles.repository.CampaignRepository;
 import com.chronicles.repository.CharacterRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -46,6 +47,7 @@ public class CharacterService {
 
     private final CharacterRepository characterRepository;
     private final CampaignRepository campaignRepository;
+    private final CampaignPlayerRepository campaignPlayerRepository;
     private final CharacterMapper characterMapper;
     private final ObjectMapper objectMapper;
     private final ReviewTicketService reviewTicketService;
@@ -88,6 +90,7 @@ public class CharacterService {
 
     @Transactional
     public CharacterResponse createCharacter(CharacterRequest request, User user) {
+        assertCanLinkCampaign(request.getCampaignId(), user);
         CharacterSheet sheet = characterMapper.extractSheet(request);
 
         Character character = Character.builder()
@@ -115,6 +118,8 @@ public class CharacterService {
         if (!character.getUser().getId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o proprietário pode alterar a ficha");
         }
+
+        assertCanLinkCampaign(request.getCampaignId(), user);
 
         character.setName(request.getName().trim());
         character.setRace(request.getRace());
@@ -152,6 +157,8 @@ public class CharacterService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o proprietário pode submeter para revisão");
         }
 
+        assertCanLinkCampaign(request.getCampaignId(), user);
+
         if (request.getCampaignId() != null) {
             character.setCampaignId(request.getCampaignId());
         }
@@ -163,6 +170,23 @@ public class CharacterService {
 
         Character saved = characterRepository.save(character);
         return characterMapper.toResponse(saved);
+    }
+
+    /**
+     * D-25: o usuário só pode vincular o personagem a uma campanha da qual participa
+     * (Mestre ou jogador inscrito); ROLE_ADMIN é liberado. Impede que um jogador removido
+     * ou que saiu religue o personagem à campanha antiga.
+     */
+    private void assertCanLinkCampaign(UUID campaignId, User user) {
+        if (campaignId == null || user.getRole() == Role.ROLE_ADMIN) {
+            return;
+        }
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+        boolean isDm = campaign.getDm().getId().equals(user.getId());
+        if (!isDm && !campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você não participa desta campanha");
+        }
     }
 
     @Transactional
