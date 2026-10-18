@@ -5,10 +5,16 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
-import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut } from 'lucide-react';
+import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw } from 'lucide-react';
 import { Campaign } from '../types';
 import { useAppStore } from '../store/useAppStore';
-import { useLeaveCampaign, useDetachPreview } from '../hooks/useCampaignManagement';
+import {
+  useLeaveCampaign,
+  useDetachPreview,
+  usePendingInvites,
+  useSendInvite,
+  useRegenerateInviteCode,
+} from '../hooks/useCampaignManagement';
 import { characterPhraseParts } from '../utils/characterPhrase';
 import CustomSelect from './CustomSelect';
 import Modal from './Modal';
@@ -26,6 +32,16 @@ interface CampaignsViewProps {
 }
 
 const DEFAULT_IMAGE = "/images/history.webp";
+
+/**
+ * Toast de erro das ações da gestão da mesa. O interceptor já avisa em 403/404/5xx
+ * (e trata 401/429): aqui só os demais status, para não duplicar o toast.
+ */
+function showManagementErrorToast(error: any): void {
+  const status = error?.response?.status;
+  if (status === 401 || status === 403 || status === 404 || status === 429 || status >= 500) return;
+  showApiErrorToast(error);
+}
 
 /**
  * Frase "Aldric e Mira ficarão sem campanha {suffix}" com os nomes em destaque (D-12, D-13).
@@ -62,7 +78,11 @@ export default function CampaignsView({
   const currentUserId = useAppStore((s) => s.user?.id);
 
   // DM Invite Modal states
-  const [campaignForInvite, setCampaignForInvite] = useState<Campaign | null>(null);
+  // Guardamos só o id: a modal lê a campanha da lista `campaigns`, nunca de uma cópia congelada.
+  const [campaignForInviteId, setCampaignForInviteId] = useState<string | null>(null);
+  const campaignForInvite = campaignForInviteId
+    ? campaigns.find((c) => c.id === campaignForInviteId) ?? null
+    : null;
   const [playerEmailToInvite, setPlayerEmailToInvite] = useState('');
   const [inviteFeedback, setInviteFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
@@ -178,22 +198,16 @@ export default function CampaignsView({
     );
   };
 
-  const addPlayerMutation = useMutation({
-    mutationFn: async ({ campaignId, email }: { campaignId: string; email: string }) => {
-      const response = await api.post<{ message: string }>(`/campaigns/${campaignId}/invites`, { email });
-      return response.data;
-    },
-    onSuccess: () => {
-      toast.success('Convite enviado! Se o usuário existir, ele será notificado');
-      setPlayerEmailToInvite('');
-      setInviteFeedback(null);
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
-    },
-    onError: (err: any) => {
-      const msg = err.response?.data?.detail || 'Não foi possível concluir a ação. Tente novamente.';
-      setInviteFeedback({ type: 'error', message: msg });
-    },
-  });
+  const sendInviteMutation = useSendInvite();
+  const regenerateCodeMutation = useRegenerateInviteCode();
+  const pendingInvitesQuery = usePendingInvites(campaignForInviteId, !!campaignForInviteId);
+
+  const MAX_PER_CAMPAIGN = 10;
+  const playersCount = campaignForInvite?.players?.length ?? 0;
+  const pendingCount = pendingInvitesQuery.data?.length ?? 0;
+  const playersLimitReached = playersCount >= MAX_PER_CAMPAIGN;
+  const pendingLimitReached = pendingCount >= MAX_PER_CAMPAIGN;
+  const limitReached = playersLimitReached || pendingLimitReached;
 
   const joinCampaignMutation = useMutation({
     mutationFn: async (inviteCode: string) => {
@@ -244,14 +258,41 @@ export default function CampaignsView({
     }
   };
 
+  const handleRegenerateCode = () => {
+    if (!campaignForInvite) return;
+    regenerateCodeMutation.mutate(
+      { campaignId: campaignForInvite.id },
+      {
+        onSuccess: () => {
+          setCodeCopied(false);
+          toast.success('Código regenerado. O código antigo não funciona mais');
+        },
+        onError: showManagementErrorToast,
+      },
+    );
+  };
+
   const handleInvitePlayerSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!campaignForInvite || !playerEmailToInvite.trim()) return;
+    if (!campaignForInvite || !playerEmailToInvite.trim() || limitReached) return;
     setInviteFeedback(null);
-    addPlayerMutation.mutate({
-      campaignId: campaignForInvite.id,
-      email: playerEmailToInvite.trim()
-    });
+    sendInviteMutation.mutate(
+      { campaignId: campaignForInvite.id, email: playerEmailToInvite.trim() },
+      {
+        onSuccess: () => {
+          toast.success('Convite enviado! Se o usuário existir, ele será notificado');
+          setPlayerEmailToInvite('');
+          setInviteFeedback(null);
+        },
+        // Mantém o e-mail digitado; 409, 400 e o limite por hora trazem a mensagem no detail.
+        onError: (err: any) => {
+          const detail: unknown = err?.response?.data?.detail;
+          const message =
+            (typeof detail === 'string' && detail) || 'Não foi possível concluir a ação. Tente novamente.';
+          setInviteFeedback({ type: 'error', message });
+        },
+      },
+    );
   };
 
   const handleJoinCampaignSubmit = (e: React.FormEvent) => {
@@ -509,7 +550,7 @@ export default function CampaignsView({
                       setInviteFeedback(null);
                       setPlayerEmailToInvite('');
                       setCodeCopied(false);
-                      setCampaignForInvite(camp);
+                      setCampaignForInviteId(camp.id);
                     }}
                     className="p-1.5 text-primary hover:text-on-primary hover:bg-primary/20 border border-primary/30 rounded-none transition-colors cursor-pointer flex items-center justify-center"
                   >
@@ -932,7 +973,7 @@ export default function CampaignsView({
       {/* MODAL: Vincular Jogadores à Campanha (Visão do Mestre) */}
       <Modal
         isOpen={!!campaignForInvite}
-        onClose={() => setCampaignForInvite(null)}
+        onClose={() => setCampaignForInviteId(null)}
         title={`Vincular Jogador • ${campaignForInvite?.name || ''}`}
         icon={<UserPlus className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
@@ -944,16 +985,16 @@ export default function CampaignsView({
               Código da Campanha
             </label>
             <p className="text-caption text-on-surface-variant/80 leading-relaxed">
-              Compartilhe este código com os jogadores para que eles possam ingressar através do botão <strong>"+ Entrar em campanha"</strong>:
+              Compartilhe este código com os jogadores para que eles ingressem em <strong>+ Entrar em campanha</strong>. O código muda sozinho quando você remove um jogador.
             </p>
             <div className="flex items-center gap-2 mt-2">
-              <div className="flex-1 bg-surface-container-highest px-3 py-2 border border-outline-variant font-mono text-sm tracking-widest font-bold text-primary select-all">
+              <div className="flex-1 min-w-0 bg-surface-container-highest px-3 py-2 border border-outline-variant font-mono text-sm tracking-widest font-bold text-primary select-all">
                 {campaignForInvite?.inviteCode || 'NÃO GERADO'}
               </div>
               <button
                 type="button"
                 onClick={handleCopyCode}
-                className="px-3.5 py-2 border border-primary/50 bg-primary/10 hover:bg-primary hover:text-on-primary text-primary text-micro font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
+                className="px-2.5 sm:px-3.5 py-2 border border-primary/50 bg-primary/10 hover:bg-primary hover:text-on-primary text-primary text-micro font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shrink-0"
                 title="Copiar Código"
               >
                 {codeCopied ? (
@@ -967,6 +1008,16 @@ export default function CampaignsView({
                     <span>Copiar</span>
                   </>
                 )}
+              </button>
+              <button
+                type="button"
+                onClick={handleRegenerateCode}
+                disabled={regenerateCodeMutation.isPending}
+                className="px-2.5 sm:px-3.5 py-2 border border-primary/50 bg-primary/10 hover:bg-primary hover:text-on-primary text-primary text-micro font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Gerar um novo código"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${regenerateCodeMutation.isPending ? 'animate-spin' : ''}`} />
+                <span>Regenerar</span>
               </button>
             </div>
           </div>
@@ -985,26 +1036,33 @@ export default function CampaignsView({
                 required
                 value={playerEmailToInvite}
                 onChange={(e) => setPlayerEmailToInvite(e.target.value)}
+                disabled={sendInviteMutation.isPending || limitReached}
                 placeholder="jogador@email.com"
-                className="flex-1 bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none"
+                className="flex-1 min-w-0 bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none disabled:opacity-50"
               />
               <button
                 type="submit"
-                disabled={addPlayerMutation.isPending || !playerEmailToInvite.trim()}
+                disabled={sendInviteMutation.isPending || limitReached}
                 className="px-4 py-2.5 bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container font-sans text-xs font-bold uppercase tracking-wider transition-all disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
               >
-                {addPlayerMutation.isPending ? 'Enviando...' : 'Enviar convite'}
+                {sendInviteMutation.isPending ? 'Enviando...' : 'Enviar convite'}
               </button>
             </div>
 
-            {/* Feedback message */}
+            {/* Limite atingido (D-04): explicação logo abaixo do formulário desabilitado */}
+            {limitReached && (
+              <p className="text-caption text-on-surface-variant leading-relaxed">
+                {playersLimitReached
+                  ? 'Esta campanha já tem 10 jogadores. Remova um jogador para convidar mais.'
+                  : 'Esta campanha já tem 10 convites pendentes. Cancele um convite ou aguarde a resposta.'}
+              </p>
+            )}
+
+            {/* Erro do servidor (409, 400, limite por hora): mantém o e-mail digitado */}
             {inviteFeedback && (
               <div
-                className={`p-2.5 text-xs border ${
-                  inviteFeedback.type === 'success'
-                    ? 'bg-green-950/40 border-green-500/50 text-green-300'
-                    : 'bg-red-950/40 border-red-500/50 text-red-300'
-                }`}
+                role="alert"
+                className="p-2.5 text-xs border bg-red-950/40 border-red-500/50 text-red-300"
               >
                 {inviteFeedback.message}
               </div>
