@@ -5,12 +5,14 @@ import com.chronicles.domain.Character;
 import com.chronicles.domain.jsonb.CharacterSheet;
 import com.chronicles.dto.campaign.CampaignRequest;
 import com.chronicles.dto.campaign.CampaignResponse;
+import com.chronicles.dto.campaign.DetachPreviewItem;
 import com.chronicles.dto.campaign.PlayerSummary;
 import com.chronicles.dto.character.CharacterResponse;
 import com.chronicles.mapper.CharacterMapper;
 import com.chronicles.repository.CampaignPlayerRepository;
 import com.chronicles.repository.CampaignRepository;
 import com.chronicles.repository.CharacterRepository;
+import com.chronicles.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -27,12 +29,17 @@ public class CampaignService {
 
     static final int MAX_CAMPAIGNS_PER_DM = 5;
 
+    /** Feedback de sistema gravado nos pedidos de análise descartados quando o personagem fica sem campanha. */
+    public static final String DETACH_TICKET_FEEDBACK = "Pedido descartado: o personagem ficou sem campanha.";
+
     private final CampaignRepository campaignRepository;
     private final CampaignPlayerRepository campaignPlayerRepository;
     private final CharacterRepository characterRepository;
     private final CharacterMapper characterMapper;
     private final ReviewTicketService reviewTicketService;
     private final CampaignInviteService campaignInviteService;
+    private final UserRepository userRepository;
+    private final AdminAuditLogger adminAuditLogger;
 
     @Transactional(readOnly = true)
     public List<CampaignResponse> getCampaignsForUser(User user) {
@@ -78,7 +85,7 @@ public class CampaignService {
                     "Limite de " + MAX_CAMPAIGNS_PER_DM + " campanhas por Mestre atingido. Exclua uma campanha para criar outra.");
         }
 
-        String inviteCode = UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
+        String inviteCode = generateUniqueInviteCode();
 
         Campaign campaign = Campaign.builder()
                 .dm(user)
@@ -147,17 +154,147 @@ public class CampaignService {
 
     /**
      * Torna o personagem avulso: desvincula da campanha, descarta qualquer evolução em análise
-     * e rejeita os pedidos de análise pendentes. Usado ao excluir a campanha (e, futuramente,
-     * ao jogador sair ou ser removido).
+     * e rejeita os pedidos de análise pendentes. Rotina única usada ao excluir a campanha,
+     * ao jogador sair e ao jogador ser removido (FR-INV-09).
      */
     void detachCharacterFromCampaign(Character character, User actor) {
         if (Boolean.TRUE.equals(character.getIsPendingReview()) || character.getProposedSheet() != null) {
             character.setProposedSheet(null);
             character.setIsPendingReview(false);
         }
-        reviewTicketService.resolvePending(character.getId(), ReviewTicketStatus.REJECTED, actor, null);
+        reviewTicketService.resolvePending(character.getId(), ReviewTicketStatus.REJECTED, actor, DETACH_TICKET_FEEDBACK);
         character.setCampaignId(null);
         characterRepository.save(character);
+    }
+
+    /** Gera 8 caracteres hexadecimais maiúsculos que ainda não pertencem a nenhuma campanha. */
+    String generateUniqueInviteCode() {
+        for (int attempt = 0; attempt < 5; attempt++) {
+            String code = UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
+            if (campaignRepository.findByInviteCode(code).isEmpty()) {
+                return code;
+            }
+        }
+        throw new IllegalStateException("Não foi possível gerar um código de convite único");
+    }
+
+    private boolean isDmOrAdmin(Campaign campaign, User actor) {
+        return campaign.getDm().getId().equals(actor.getId()) || actor.getRole() == Role.ROLE_ADMIN;
+    }
+
+    /** Desvincula apenas os personagens do usuário na campanha, selecionados pelo UUID do dono. */
+    private void detachCharactersOf(UUID campaignId, UUID ownerId, User actor) {
+        characterRepository.findAllByCampaignId(campaignId).stream()
+                .filter(c -> c.getUser() != null && ownerId.equals(c.getUser().getId()))
+                .forEach(c -> detachCharacterFromCampaign(c, actor));
+    }
+
+    private void clearLastPlayerSession(UUID userId, UUID campaignId) {
+        userRepository.findById(userId).ifPresent(u -> {
+            if (campaignId.equals(u.getLastCampaignPlayerSession())) {
+                u.setLastCampaignPlayerSession(null);
+                userRepository.save(u);
+            }
+        });
+    }
+
+    @Transactional
+    public void removePlayer(UUID campaignId, UUID targetUserId, User actor) {
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
+        if (!isDmOrAdmin(campaign, actor)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode remover jogadores");
+        }
+        if (campaign.getDm().getId().equals(targetUserId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O Mestre não pode ser removido da campanha.");
+        }
+        if (!campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, targetUserId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Jogador não encontrado nesta campanha.");
+        }
+
+        detachCharactersOf(campaignId, targetUserId, actor);
+        // Não toca em campaign.getPlayers(): a coleção tem orphanRemoval e conflitaria com a exclusão pelo repositório.
+        campaignPlayerRepository.deleteById(new CampaignPlayerId(campaignId, targetUserId));
+
+        // FR-INV-10: o código antigo morre na mesma transação, o removido não volta com ele.
+        campaign.setInviteCode(generateUniqueInviteCode());
+        campaignRepository.save(campaign);
+
+        clearLastPlayerSession(targetUserId, campaignId);
+        adminAuditLogger.logIfForeignAdmin("REMOVE_PLAYER", actor, campaign, targetUserId);
+    }
+
+    @Transactional
+    public void leaveCampaign(UUID campaignId, User user) {
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
+        if (campaign.getDm().getId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O Mestre não pode sair da própria campanha.");
+        }
+        if (!campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId())) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Você não participa desta campanha.");
+        }
+
+        detachCharactersOf(campaignId, user.getId(), user);
+        campaignPlayerRepository.deleteById(new CampaignPlayerId(campaignId, user.getId()));
+        clearLastPlayerSession(user.getId(), campaignId);
+    }
+
+    @Transactional
+    public CampaignResponse regenerateInviteCode(UUID campaignId, User actor) {
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
+        if (!isDmOrAdmin(campaign, actor)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode regenerar o código");
+        }
+
+        campaign.setInviteCode(generateUniqueInviteCode());
+        Campaign saved = campaignRepository.save(campaign);
+        adminAuditLogger.logIfForeignAdmin("REGENERATE_CODE", actor, saved, null);
+        return toResponse(saved, actor);
+    }
+
+    /**
+     * Prévia dos personagens que ficariam sem campanha (D-26, D-12): sem userId lista todos (Mestre/admin);
+     * com o próprio userId lista os do ator (qualquer membro); com outro userId lista os dele (Mestre/admin).
+     */
+    @Transactional(readOnly = true)
+    public List<DetachPreviewItem> getDetachPreview(UUID campaignId, UUID userId, User actor) {
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
+        boolean isManager = isDmOrAdmin(campaign, actor);
+        ResponseStatusException forbidden =
+                new ResponseStatusException(HttpStatus.FORBIDDEN, "Você não pode consultar estes personagens");
+
+        UUID ownerFilter;
+        if (userId == null) {
+            if (!isManager) throw forbidden;
+            ownerFilter = null;
+        } else if (userId.equals(actor.getId())) {
+            boolean isMember = isManager
+                    || campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, actor.getId());
+            if (!isMember) throw forbidden;
+            ownerFilter = userId;
+        } else {
+            if (!isManager) throw forbidden;
+            ownerFilter = userId;
+        }
+
+        return characterRepository.findAllByCampaignId(campaignId).stream()
+                .filter(c -> c.getUser() != null && (ownerFilter == null || ownerFilter.equals(c.getUser().getId())))
+                .map(c -> DetachPreviewItem.builder()
+                        .characterId(c.getId())
+                        .name(c.getName())
+                        .ownerId(c.getUser().getId())
+                        .build())
+                .sorted(Comparator
+                        .comparing(DetachPreviewItem::getName, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(DetachPreviewItem::getCharacterId))
+                .toList();
     }
 
     @Transactional
