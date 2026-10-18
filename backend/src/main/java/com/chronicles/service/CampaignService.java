@@ -3,21 +3,21 @@ package com.chronicles.service;
 import com.chronicles.domain.*;
 import com.chronicles.domain.Character;
 import com.chronicles.domain.jsonb.CharacterSheet;
-import com.chronicles.dto.campaign.AddPlayerRequest;
 import com.chronicles.dto.campaign.CampaignRequest;
 import com.chronicles.dto.campaign.CampaignResponse;
+import com.chronicles.dto.campaign.PlayerSummary;
 import com.chronicles.dto.character.CharacterResponse;
 import com.chronicles.mapper.CharacterMapper;
 import com.chronicles.repository.CampaignPlayerRepository;
 import com.chronicles.repository.CampaignRepository;
 import com.chronicles.repository.CharacterRepository;
-import com.chronicles.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -30,7 +30,6 @@ public class CampaignService {
     private final CampaignRepository campaignRepository;
     private final CampaignPlayerRepository campaignPlayerRepository;
     private final CharacterRepository characterRepository;
-    private final UserRepository userRepository;
     private final CharacterMapper characterMapper;
     private final ReviewTicketService reviewTicketService;
     private final CampaignInviteService campaignInviteService;
@@ -162,46 +161,6 @@ public class CampaignService {
     }
 
     @Transactional
-    public CampaignResponse addPlayer(UUID id, AddPlayerRequest request, User user) {
-        Campaign campaign = campaignRepository.findById(id)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
-
-        User playerToAdd;
-        if (request.getEmail() != null && !request.getEmail().isBlank()) {
-            if (!campaign.getDm().getId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
-                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode convidar por e-mail");
-            }
-            playerToAdd = userRepository.findByEmail(request.getEmail().trim().toLowerCase())
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Usuário não encontrado com o e-mail informado"));
-        } else if (request.getInviteCode() != null && !request.getInviteCode().isBlank()) {
-            if (!campaign.getInviteCode().equalsIgnoreCase(request.getInviteCode().trim())) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Código de convite inválido");
-            }
-            playerToAdd = user;
-        } else {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Informe o e-mail do jogador ou o código de convite");
-        }
-
-        if (campaign.getDm().getId().equals(playerToAdd.getId())) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O Mestre já é o criador da campanha");
-        }
-
-        if (campaignPlayerRepository.existsByCampaignIdAndUserId(id, playerToAdd.getId())) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "O jogador já faz parte desta campanha");
-        }
-
-        CampaignPlayer campaignPlayer = CampaignPlayer.builder()
-                .id(new CampaignPlayerId(campaign.getId(), playerToAdd.getId()))
-                .campaign(campaign)
-                .user(playerToAdd)
-                .build();
-
-        campaignPlayerRepository.save(campaignPlayer);
-
-        return toResponse(campaign, user);
-    }
-
-    @Transactional
     public CampaignResponse joinByInviteCode(String inviteCode, User user) {
         if (inviteCode == null || inviteCode.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Código de convite obrigatório");
@@ -306,19 +265,27 @@ public class CampaignService {
     }
 
     private CampaignResponse toResponse(Campaign campaign, User currentUser) {
-        List<CampaignPlayer> players = campaignPlayerRepository.findAllByCampaignId(campaign.getId());
-        List<String> playerEmails = players.stream()
-                .map(cp -> cp.getUser().getEmail())
-                .toList();
-
         boolean isDm = campaign.getDm().getId().equals(currentUser.getId());
+        // FR-INV-11 / D-03: only the campaign DM and admins receive player e-mails.
+        boolean canSeeEmails = isDm || currentUser.getRole() == Role.ROLE_ADMIN;
+
+        List<PlayerSummary> players = campaignPlayerRepository.findAllByCampaignId(campaign.getId()).stream()
+                .sorted(Comparator
+                        .comparing(CampaignPlayer::getJoinedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(cp -> cp.getUser().getId()))
+                .map(cp -> PlayerSummary.builder()
+                        .userId(cp.getUser().getId())
+                        .name(cp.getUser().getDisplayName())
+                        .email(canSeeEmails ? cp.getUser().getEmail() : null)
+                        .build())
+                .toList();
 
         return CampaignResponse.builder()
                 .id(campaign.getId())
                 .name(campaign.getName())
-                .dmEmail(campaign.getDm().getEmail())
+                .dmName(campaign.getDm().getDisplayName())
                 .dmId(campaign.getDm().getId())
-                .players(playerEmails)
+                .players(players)
                 .subtitulo(campaign.getSubtitle())
                 .universo(campaign.getUniverse())
                 .currentAct(campaign.getCurrentAct())
