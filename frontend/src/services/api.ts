@@ -1,6 +1,13 @@
 import axios from 'axios';
 import { useAppStore } from '../store/useAppStore';
-import { showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
+import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /** Quando true, o interceptor global não mostra toast de erro: a tela trata a mensagem sozinha. */
+    skipGlobalErrorToast?: boolean;
+  }
+}
 
 export const api = axios.create({
   baseURL: (import.meta.env?.VITE_API_URL as string) || 'http://localhost:8080/api',
@@ -34,16 +41,10 @@ api.interceptors.response.use(
         if (!isAuthUrl) {
           useAppStore.getState().logout();
         }
+      } else if (error.config?.skipGlobalErrorToast) {
+        // A tela que fez a chamada mostra o próprio erro (evita toast duplicado)
       } else if (status === 429) {
-        // Read retry-after header (axios lowercases headers), fallback to body or default 60s
-        const headerVal = error.response.headers?.['retry-after'];
-        const parsedHeader = headerVal ? parseInt(String(headerVal), 10) : NaN;
-        const bodySeconds = Number(error.response.data?.retryAfterSeconds);
-        const retryAfterSeconds = !isNaN(parsedHeader) && parsedHeader > 0
-          ? parsedHeader
-          : (!isNaN(bodySeconds) && bodySeconds > 0 ? bodySeconds : 60);
-
-        showRateLimitToast(retryAfterSeconds);
+        showRateLimitToast(getRetryAfterSeconds(error));
       } else if (status === 403 || status === 404 || status >= 500) {
         showApiErrorToast(error);
       }
