@@ -8,6 +8,8 @@ import Toggle from './Toggle';
 import { useMyReviewTickets } from '../hooks/useReviewTickets';
 import { ReviewTicketStatusBadge, formatTicketDate } from './ReviewTicketDiff';
 import ReviewTicketModal from './ReviewTicketModal';
+import { useReceivedInvites, useAcceptInvite } from '../hooks/useInvites';
+import { ActionButton } from './ActionButtons';
 
 interface SettingsViewProps {
   isOpen: boolean;
@@ -53,6 +55,10 @@ export default function SettingsView({
   const { data: reviewTickets = [], isLoading: isLoadingTickets } = useMyReviewTickets(isOpen);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const selectedTicket = reviewTickets.find((t) => t.id === selectedTicketId) ?? null;
+
+  // Convites recebidos de Mestres (aceitar mantém a modal aberta, D-09)
+  const { data: receivedInvites = [] } = useReceivedInvites(isOpen);
+  const acceptInvite = useAcceptInvite();
 
   if (!isOpen) return null;
 
@@ -127,6 +133,52 @@ export default function SettingsView({
             
             {/* Left Column (8 cols): Interactive Controls */}
             <div className="lg:col-span-7 space-y-8">
+
+              {/* Subsection: Convites recebidos */}
+              <section className="space-y-4 bg-surface-container-low border border-outline-variant/40 p-5 rounded-none">
+                <h4 className="font-serif text-base text-primary tracking-widest uppercase flex items-center gap-2">
+                  <Mail className="w-4.5 h-4.5 text-primary" />
+                  Convites
+                </h4>
+                {receivedInvites.length === 0 ? (
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold text-on-surface leading-relaxed">Nenhum convite no momento</p>
+                    <p className="text-xs text-on-surface-variant leading-relaxed">
+                      Quando um Mestre convidar você para uma campanha, o convite aparece aqui.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {receivedInvites.map((invite) => (
+                      <div
+                        key={invite.id}
+                        className="bg-background/60 border border-outline-variant/20 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <p className="font-serif text-xs font-bold truncate" title={invite.campaignName}>
+                            {invite.campaignName}
+                          </p>
+                          <p
+                            className="font-sans text-micro font-bold uppercase tracking-widest text-on-surface-variant truncate"
+                            title={`Convite de ${invite.dmName}`}
+                          >
+                            Convite de {invite.dmName}
+                          </p>
+                        </div>
+                        <ActionButton
+                          icon={Check}
+                          label="Aceitar"
+                          variant="primary"
+                          size="sm"
+                          hideLabelOnMobile={false}
+                          disabled={acceptInvite.isPending}
+                          onClick={() => acceptInvite.mutate(invite)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </section>
 
               {/* Subsection: Aparência Visual (Theme Toggle) */}
               <section className="space-y-4 bg-surface-container-low border border-outline-variant/40 p-5 rounded-none">

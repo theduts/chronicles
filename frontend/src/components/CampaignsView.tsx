@@ -2,6 +2,7 @@ import React, { useState, useRef } from 'react';
 import PageHeader from './common/PageHeader';
 import { motion, AnimatePresence } from 'motion/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { api } from '../services/api';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
 import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users } from 'lucide-react';
@@ -123,20 +124,17 @@ export default function CampaignsView({
 
   const addPlayerMutation = useMutation({
     mutationFn: async ({ campaignId, email }: { campaignId: string; email: string }) => {
-      const response = await api.post<Campaign>(`/campaigns/${campaignId}/players`, { email });
+      const response = await api.post<{ message: string }>(`/campaigns/${campaignId}/invites`, { email });
       return response.data;
     },
-    onSuccess: (updatedCampaign) => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
-      setCampaigns(prev => prev.map(c => c.id === updatedCampaign.id ? { ...c, ...updatedCampaign } : c));
-      if (campaignForInvite && campaignForInvite.id === updatedCampaign.id) {
-        setCampaignForInvite(prev => prev ? { ...prev, players: updatedCampaign.players } : null);
-      }
-      setInviteFeedback({ type: 'success', message: 'Jogador vinculado com sucesso!' });
+    onSuccess: () => {
+      toast.success('Convite enviado! Se o usuário existir, ele será notificado');
       setPlayerEmailToInvite('');
+      setInviteFeedback(null);
+      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
     },
     onError: (err: any) => {
-      const msg = err.response?.data?.message || 'Erro ao vincular jogador por e-mail.';
+      const msg = err.response?.data?.detail || 'Não foi possível concluir a ação. Tente novamente.';
       setInviteFeedback({ type: 'error', message: msg });
     },
   });
@@ -844,10 +842,10 @@ export default function CampaignsView({
           {/* 2. Email do Jogador */}
           <form onSubmit={handleInvitePlayerSubmit} className="space-y-3">
             <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
-              Email do Jogador
+              Convidar por e-mail
             </label>
             <p className="text-caption text-on-surface-variant/80 leading-relaxed">
-              Ou inclua diretamente um jogador informando o e-mail cadastrado dele:
+              Só usuários já cadastrados podem ser convidados. O convidado precisa aceitar para entrar na campanha.
             </p>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
@@ -863,7 +861,7 @@ export default function CampaignsView({
                 disabled={addPlayerMutation.isPending || !playerEmailToInvite.trim()}
                 className="px-4 py-2.5 bg-primary text-on-primary hover:bg-primary-container hover:text-on-primary-container font-sans text-xs font-bold uppercase tracking-wider transition-all disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5 shrink-0"
               >
-                {addPlayerMutation.isPending ? 'Vinculando...' : 'Adicionar'}
+                {addPlayerMutation.isPending ? 'Enviando...' : 'Enviar convite'}
               </button>
             </div>
 
