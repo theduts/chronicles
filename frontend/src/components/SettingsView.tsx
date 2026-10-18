@@ -3,13 +3,14 @@ import { toast } from 'sonner';
 import { Character, Note } from '../types';
 import { AnimatePresence } from 'motion/react';
 import ModalOverlay from './common/ModalOverlay';
-import { User, Mail, Lock, Sun, Moon, X, Check, Shield, AlertTriangle, HelpCircle } from 'lucide-react';
+import { User, Mail, Lock, Sun, Moon, X, Check, Shield, AlertTriangle, HelpCircle, Loader2 } from 'lucide-react';
 import Toggle from './Toggle';
 import { useMyReviewTickets } from '../hooks/useReviewTickets';
 import { ReviewTicketStatusBadge, formatTicketDate } from './ReviewTicketDiff';
 import ReviewTicketModal from './ReviewTicketModal';
-import { useReceivedInvites, useAcceptInvite } from '../hooks/useInvites';
+import { useReceivedInvites, useAcceptInvite, useDeclineInvite } from '../hooks/useInvites';
 import { ActionButton } from './ActionButtons';
+import CountBadge from './common/CountBadge';
 
 interface SettingsViewProps {
   isOpen: boolean;
@@ -57,8 +58,17 @@ export default function SettingsView({
   const selectedTicket = reviewTickets.find((t) => t.id === selectedTicketId) ?? null;
 
   // Convites recebidos de Mestres (aceitar mantém a modal aberta, D-09)
-  const { data: receivedInvites = [] } = useReceivedInvites(isOpen);
+  const {
+    data: receivedInvites = [],
+    isLoading: isLoadingInvites,
+    isError: isInvitesError,
+    isSuccess: isInvitesSuccess,
+  } = useReceivedInvites(isOpen);
   const acceptInvite = useAcceptInvite();
+  const declineInvite = useDeclineInvite();
+  // Cada linha trava os dois botões enquanto a sua mutação está pendente (evita clique duplo)
+  const acceptingId = acceptInvite.isPending ? acceptInvite.variables?.id : undefined;
+  const decliningId = declineInvite.isPending ? declineInvite.variables?.id : undefined;
 
   if (!isOpen) return null;
 
@@ -139,8 +149,15 @@ export default function SettingsView({
                 <h4 className="font-serif text-base text-primary tracking-widest uppercase flex items-center gap-2">
                   <Mail className="w-4.5 h-4.5 text-primary" />
                   Convites
+                  <CountBadge count={isInvitesSuccess ? receivedInvites.length : 0} inline />
                 </h4>
-                {receivedInvites.length === 0 ? (
+                {isLoadingInvites ? (
+                  <p className="text-caption text-on-surface-variant italic">Consultando os convites...</p>
+                ) : isInvitesError ? (
+                  <p className="text-xs text-on-surface-variant leading-relaxed">
+                    Não foi possível carregar os convites. Tente novamente em instantes.
+                  </p>
+                ) : receivedInvites.length === 0 ? (
                   <div className="space-y-1">
                     <p className="text-xs font-bold text-on-surface leading-relaxed">Nenhum convite no momento</p>
                     <p className="text-xs text-on-surface-variant leading-relaxed">
@@ -149,7 +166,11 @@ export default function SettingsView({
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {receivedInvites.map((invite) => (
+                    {receivedInvites.map((invite) => {
+                      const isAccepting = acceptingId === invite.id;
+                      const isDeclining = decliningId === invite.id;
+                      const rowBusy = isAccepting || isDeclining;
+                      return (
                       <div
                         key={invite.id}
                         className="bg-background/60 border border-outline-variant/20 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
@@ -165,17 +186,31 @@ export default function SettingsView({
                             Convite de {invite.dmName}
                           </p>
                         </div>
-                        <ActionButton
-                          icon={Check}
-                          label="Aceitar"
-                          variant="primary"
-                          size="sm"
-                          hideLabelOnMobile={false}
-                          disabled={acceptInvite.isPending}
-                          onClick={() => acceptInvite.mutate(invite)}
-                        />
+                        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
+                          <ActionButton
+                            icon={isDeclining ? <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" /> : X}
+                            label="Recusar"
+                            variant="outline"
+                            size="sm"
+                            hideLabelOnMobile={false}
+                            className="flex-1 sm:flex-none"
+                            disabled={rowBusy}
+                            onClick={() => declineInvite.mutate(invite)}
+                          />
+                          <ActionButton
+                            icon={isAccepting ? <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" /> : Check}
+                            label="Aceitar"
+                            variant="primary"
+                            size="sm"
+                            hideLabelOnMobile={false}
+                            className="flex-1 sm:flex-none"
+                            disabled={rowBusy}
+                            onClick={() => acceptInvite.mutate(invite)}
+                          />
+                        </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
