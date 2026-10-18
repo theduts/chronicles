@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { ActiveScreen } from '../types';
 import ViewRoleToggle from './ViewRoleToggle';
+import CountBadge from './common/CountBadge';
 
 interface SidebarProps {
   activeScreen: ActiveScreen;
@@ -11,6 +12,8 @@ interface SidebarProps {
   user: { name: string; email: string; role?: 'player' | 'dm' };
   onOpenSettings: () => void;
   onToggleRole?: () => void;
+  /** Convites recebidos pendentes; 0 (ou carregando/erro) não mostra badge. */
+  pendingInvites?: number;
 }
 
 export default function Sidebar({
@@ -22,6 +25,7 @@ export default function Sidebar({
   user,
   onOpenSettings,
   onToggleRole,
+  pendingInvites = 0,
 }: SidebarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -175,8 +179,11 @@ export default function Sidebar({
           `}
           title={collapsed ? `${user.name} (${user.role === 'dm' ? 'Mestre' : 'Jogador'})` : undefined}
         >
-          <span className="material-symbols-outlined text-xl shrink-0">
-            account_circle
+          <span className="relative inline-flex shrink-0">
+            <span className="material-symbols-outlined text-xl shrink-0">
+              account_circle
+            </span>
+            <CountBadge count={pendingInvites} />
           </span>
           {!collapsed && (
             <div className="flex flex-col min-w-0">
