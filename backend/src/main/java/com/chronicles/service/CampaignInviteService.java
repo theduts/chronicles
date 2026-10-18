@@ -35,13 +35,14 @@ public class CampaignInviteService {
     private final CampaignInviteRepository campaignInviteRepository;
     private final UserRepository userRepository;
     private final AdminAuditLogger adminAuditLogger;
+    private final InviteRateLimitService inviteRateLimitService;
     private final Clock clock;
 
     /**
      * Convida um usuário por e-mail. A resposta é sempre a mesma (uniforme) para e-mail cadastrado,
      * inexistente ou já convidado, para não revelar se uma conta existe (FR-INV-01).
      */
-    @Transactional
+    @Transactional(noRollbackFor = ResponseStatusException.class)
     public InviteSentResponse invite(UUID campaignId, String rawEmail, User actor) {
         Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
@@ -49,6 +50,9 @@ public class CampaignInviteService {
         if (!campaign.getDm().getId().equals(actor.getId()) && actor.getRole() != Role.ROLE_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode convidar jogadores");
         }
+
+        // D-21: toda tentativa autorizada conta, inclusive e-mail inexistente; a linha sobrevive aos 400/409 abaixo.
+        inviteRateLimitService.checkAndRecord(actor.getId());
 
         Instant now = clock.instant();
 
