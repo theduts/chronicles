@@ -201,7 +201,14 @@ class CampaignMembershipTest {
     @DisplayName("Remove: keeps last_campaign_player_session when it points to another campaign")
     void removeKeepsSessionOfOtherCampaign() throws Exception {
         enroll(playerA);
-        UUID other = UUID.randomUUID();
+        String otherBody = mockMvc.perform(post("/api/campaigns")
+                        .header(HttpHeaders.AUTHORIZATION, dmToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                CampaignRequest.builder().name("Outra").subtitulo("s").universo("u").build())))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        UUID other = UUID.fromString(objectMapper.readTree(otherBody).get("id").asText());
         playerA.setLastCampaignPlayerSession(other);
         userRepository.save(playerA);
 
