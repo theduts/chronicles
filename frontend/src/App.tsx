@@ -24,6 +24,8 @@ import { AnimatePresence } from 'motion/react';
 import ToastProvider from './components/ui/ToastProvider';
 import { toast } from 'sonner';
 import { showApiErrorToast } from './hooks/useApiErrorToast';
+import { useReceivedInvites, INVITES_KEY } from './hooks/useInvites';
+import CountBadge from './components/common/CountBadge';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -124,6 +126,16 @@ function MainApp() {
   });
 
   const queryClient = useQueryClient();
+
+  // Convites recebidos pendentes: alimentam o badge do ícone do usuário (sem badge ao carregar ou em erro)
+  const receivedInvitesQuery = useReceivedInvites(!!token && !!user);
+  const pendingInviteCount = receivedInvitesQuery.isSuccess ? receivedInvitesQuery.data.length : 0;
+
+  // Abrir Configurações atualiza os convites (D-07)
+  const openSettings = () => {
+    setIsSettingsOpen(true);
+    queryClient.invalidateQueries({ queryKey: INVITES_KEY });
+  };
 
   // Campaign State fetched from backend REST API
   const { data: serverCampaigns } = useQuery<Campaign[]>({
@@ -398,8 +410,9 @@ function MainApp() {
         setCollapsed={setSidebarCollapsed}
         onLogout={handleLogout}
         user={currentUserSafe}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={openSettings}
         onToggleRole={handleToggleRole}
+        pendingInvites={pendingInviteCount}
       />
 
       {/* Main Column Wrapper */}
@@ -428,8 +441,11 @@ function MainApp() {
             className="text-primary flex items-center justify-center p-2 focus:outline-none cursor-pointer hover:text-on-surface transition-colors"
             title="Minha Conta"
           >
-            <span className="material-symbols-outlined text-2xl">
-              account_circle
+            <span className="relative inline-flex">
+              <span className="material-symbols-outlined text-2xl">
+                account_circle
+              </span>
+              <CountBadge count={pendingInviteCount} />
             </span>
           </button>
         </header>
@@ -547,7 +563,7 @@ function MainApp() {
 
                 <button
                   onClick={() => {
-                    setIsSettingsOpen(true);
+                    openSettings();
                     setIsMobileUserMenuOpen(false);
                   }}
                   className="w-full flex items-center gap-3 bg-surface-container hover:bg-surface-container-high border border-outline-variant text-left text-xs font-bold font-sans uppercase tracking-wider text-on-surface hover:text-primary transition-colors cursor-pointer"

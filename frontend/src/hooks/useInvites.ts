@@ -27,6 +27,32 @@ export function useReceivedInvites(enabled = true) {
   });
 }
 
+const EXPIRED_MESSAGE = 'Este convite expirou. Peça ao Mestre para convidar você de novo.';
+const CAMPAIGN_FULL_MESSAGE = 'Campanha cheia. O convite continua pendente; tente de novo quando abrir uma vaga.';
+
+/**
+ * Erros de aceitar/recusar. 403/5xx já têm toast global no interceptor, e o 404 também:
+ * aqui só se refaz a lista. 410 (expirado) e 409 (indisponível ou campanha cheia) ganham toast próprio.
+ */
+function handleInviteError(err: any, invalidate: () => void) {
+  const status = err?.response?.status;
+  const detail: string | undefined = err?.response?.data?.detail;
+  if (status === 410) {
+    toast.error(EXPIRED_MESSAGE);
+    invalidate();
+  } else if (status === 409) {
+    if (typeof detail === 'string' && detail.startsWith('Campanha cheia')) {
+      // O convite continua pendente: a linha permanece, sem refazer a lista.
+      toast.error(CAMPAIGN_FULL_MESSAGE);
+    } else {
+      toast.error(detail || 'Não foi possível concluir a ação. Tente novamente.');
+      invalidate();
+    }
+  } else if (status === 404) {
+    invalidate();
+  }
+}
+
 /** Aceita um convite. Não altera a campanha selecionada (D-09). */
 export function useAcceptInvite() {
   const queryClient = useQueryClient();
@@ -41,13 +67,24 @@ export function useAcceptInvite() {
       queryClient.invalidateQueries({ queryKey: ['campaigns-for-character'] });
       queryClient.invalidateQueries({ queryKey: INVITES_KEY });
     },
-    onError: (err: any) => {
-      // 403/404/5xx já têm toast global no interceptor; aqui só 409/410 (convite indisponível ou expirado).
-      const status = err?.response?.status;
-      if (status === 409 || status === 410) {
-        toast.error(err.response?.data?.detail || 'Não foi possível concluir a ação. Tente novamente.');
-        queryClient.invalidateQueries({ queryKey: INVITES_KEY });
-      }
+    onError: (err: any) =>
+      handleInviteError(err, () => queryClient.invalidateQueries({ queryKey: INVITES_KEY })),
+  });
+}
+
+/** Recusa um convite, sem confirmação (D-10). */
+export function useDeclineInvite() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (invite: ReceivedInvite) => {
+      await api.post(`/invites/${invite.id}/decline`);
+      return invite;
     },
+    onSuccess: () => {
+      toast.info('Convite recusado');
+      queryClient.invalidateQueries({ queryKey: INVITES_KEY });
+    },
+    onError: (err: any) =>
+      handleInviteError(err, () => queryClient.invalidateQueries({ queryKey: INVITES_KEY })),
   });
 }
