@@ -1,6 +1,8 @@
 package com.chronicles.controller;
 
 import com.chronicles.domain.Campaign;
+import com.chronicles.domain.CampaignPlayer;
+import com.chronicles.domain.CampaignPlayerId;
 import com.chronicles.domain.Character;
 import com.chronicles.domain.Role;
 import com.chronicles.domain.User;
@@ -10,6 +12,8 @@ import com.chronicles.domain.jsonb.CharacterSheet;
 import com.chronicles.dto.campaign.CampaignRequest;
 import com.chronicles.dto.character.CharacterRequest;
 import com.chronicles.dto.review.ReviewDecisionRequest;
+import com.chronicles.repository.CampaignPlayerRepository;
+import com.chronicles.repository.CampaignRepository;
 import com.chronicles.repository.CharacterRepository;
 import com.chronicles.repository.UserRepository;
 import com.chronicles.security.JwtService;
@@ -44,6 +48,8 @@ class ReviewTicketControllerTest {
     @Autowired private ObjectMapper objectMapper;
     @Autowired private UserRepository userRepository;
     @Autowired private CharacterRepository characterRepository;
+    @Autowired private CampaignRepository campaignRepository;
+    @Autowired private CampaignPlayerRepository campaignPlayerRepository;
     @Autowired private JwtService jwtService;
 
     private User dmUser;
@@ -73,7 +79,16 @@ class ReviewTicketControllerTest {
                         .content(objectMapper.writeValueAsString(req)))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        return objectMapper.readTree(body).get("id").asText();
+        String campaignId = objectMapper.readTree(body).get("id").asText();
+
+        // D-25: only DM / enrolled players can link characters to a campaign
+        Campaign campaign = campaignRepository.findById(UUID.fromString(campaignId)).orElseThrow();
+        campaignPlayerRepository.save(CampaignPlayer.builder()
+                .id(new CampaignPlayerId(campaign.getId(), playerUser.getId()))
+                .campaign(campaign)
+                .user(playerUser)
+                .build());
+        return campaignId;
     }
 
     private CharacterSheet sheetWithForce(int value) {
