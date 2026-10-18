@@ -388,4 +388,65 @@ class CampaignMembershipTest {
         assertThat(tickets.get(0).getDmFeedback()).isEqualTo(SYSTEM_FEEDBACK);
         assertThat(reload(a1).getCampaignId()).isNull();
     }
+
+    @Test
+    @DisplayName("Detach preview: DM lists every character sorted by name, with owner ids")
+    void previewForDmListsAll() throws Exception {
+        enroll(playerA);
+        enroll(playerB);
+        newCharacter(playerB, "beta");
+        newCharacter(playerA, "Zeta");
+        newCharacter(dm, "Alfa");
+
+        mockMvc.perform(get("/api/campaigns/" + campaignId + "/detach-preview")
+                        .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(3)))
+                .andExpect(jsonPath("$[0].name").value("Alfa"))
+                .andExpect(jsonPath("$[0].ownerId").value(dm.getId().toString()))
+                .andExpect(jsonPath("$[0].characterId").exists())
+                .andExpect(jsonPath("$[1].name").value("beta"))
+                .andExpect(jsonPath("$[2].name").value("Zeta"));
+    }
+
+    @Test
+    @DisplayName("Detach preview: filters by userId; members see only their own; others are 403")
+    void previewByUser() throws Exception {
+        enroll(playerA);
+        enroll(playerB);
+        newCharacter(playerA, "Alfa");
+        newCharacter(playerB, "Beta");
+
+        mockMvc.perform(get("/api/campaigns/" + campaignId + "/detach-preview")
+                        .param("userId", playerA.getId().toString())
+                        .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].name").value("Alfa"));
+
+        mockMvc.perform(get("/api/campaigns/" + campaignId + "/detach-preview")
+                        .param("userId", playerA.getId().toString())
+                        .header(HttpHeaders.AUTHORIZATION, tokenA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].ownerId").value(playerA.getId().toString()));
+
+        mockMvc.perform(get("/api/campaigns/" + campaignId + "/detach-preview")
+                        .param("userId", playerB.getId().toString())
+                        .header(HttpHeaders.AUTHORIZATION, tokenA))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/campaigns/" + campaignId + "/detach-preview")
+                        .header(HttpHeaders.AUTHORIZATION, tokenA))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/campaigns/" + campaignId + "/detach-preview")
+                        .param("userId", outsider.getId().toString())
+                        .header(HttpHeaders.AUTHORIZATION, outsiderToken))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(get("/api/campaigns/" + UUID.randomUUID() + "/detach-preview")
+                        .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isNotFound());
+    }
 }

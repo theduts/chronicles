@@ -5,6 +5,7 @@ import com.chronicles.domain.Character;
 import com.chronicles.domain.jsonb.CharacterSheet;
 import com.chronicles.dto.campaign.CampaignRequest;
 import com.chronicles.dto.campaign.CampaignResponse;
+import com.chronicles.dto.campaign.DetachPreviewItem;
 import com.chronicles.dto.campaign.PlayerSummary;
 import com.chronicles.dto.character.CharacterResponse;
 import com.chronicles.mapper.CharacterMapper;
@@ -254,6 +255,46 @@ public class CampaignService {
         Campaign saved = campaignRepository.save(campaign);
         adminAuditLogger.logIfForeignAdmin("REGENERATE_CODE", actor, saved, null);
         return toResponse(saved, actor);
+    }
+
+    /**
+     * Prévia dos personagens que ficariam sem campanha (D-26, D-12): sem userId lista todos (Mestre/admin);
+     * com o próprio userId lista os do ator (qualquer membro); com outro userId lista os dele (Mestre/admin).
+     */
+    @Transactional(readOnly = true)
+    public List<DetachPreviewItem> getDetachPreview(UUID campaignId, UUID userId, User actor) {
+        Campaign campaign = campaignRepository.findById(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
+        boolean isManager = isDmOrAdmin(campaign, actor);
+        ResponseStatusException forbidden =
+                new ResponseStatusException(HttpStatus.FORBIDDEN, "Você não pode consultar estes personagens");
+
+        UUID ownerFilter;
+        if (userId == null) {
+            if (!isManager) throw forbidden;
+            ownerFilter = null;
+        } else if (userId.equals(actor.getId())) {
+            boolean isMember = isManager
+                    || campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, actor.getId());
+            if (!isMember) throw forbidden;
+            ownerFilter = userId;
+        } else {
+            if (!isManager) throw forbidden;
+            ownerFilter = userId;
+        }
+
+        return characterRepository.findAllByCampaignId(campaignId).stream()
+                .filter(c -> c.getUser() != null && (ownerFilter == null || ownerFilter.equals(c.getUser().getId())))
+                .map(c -> DetachPreviewItem.builder()
+                        .characterId(c.getId())
+                        .name(c.getName())
+                        .ownerId(c.getUser().getId())
+                        .build())
+                .sorted(Comparator
+                        .comparing(DetachPreviewItem::getName, String.CASE_INSENSITIVE_ORDER)
+                        .thenComparing(DetachPreviewItem::getCharacterId))
+                .toList();
     }
 
     @Transactional

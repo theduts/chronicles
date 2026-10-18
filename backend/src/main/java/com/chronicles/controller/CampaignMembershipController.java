@@ -2,6 +2,7 @@ package com.chronicles.controller;
 
 import com.chronicles.domain.User;
 import com.chronicles.dto.campaign.CampaignResponse;
+import com.chronicles.dto.campaign.DetachPreviewItem;
 import com.chronicles.service.CampaignService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -11,6 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
@@ -41,6 +43,16 @@ public class CampaignMembershipController {
     ) {
         campaignService.removePlayer(id, userId, user);
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/{id}/detach-preview")
+    @Operation(summary = "Prévia dos personagens afetados", description = "Lista os personagens que ficariam sem campanha ao sair, remover um jogador ou excluir a campanha. Sem userId: todos (Mestre/admin); com userId: os desse jogador.")
+    public ResponseEntity<List<DetachPreviewItem>> detachPreview(
+            @PathVariable UUID id,
+            @RequestParam(required = false) UUID userId,
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity.ok(campaignService.getDetachPreview(id, userId, user));
     }
 
     @PostMapping("/{id}/invite-code/regenerate")
