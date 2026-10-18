@@ -5,7 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
-import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw } from 'lucide-react';
+import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw, Mail, UserMinus, Loader2 } from 'lucide-react';
 import { Campaign } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -14,7 +14,10 @@ import {
   usePendingInvites,
   useSendInvite,
   useRegenerateInviteCode,
+  useCancelInvite,
+  useRemovePlayer,
 } from '../hooks/useCampaignManagement';
+import { formatTicketDate } from './ReviewTicketDiff';
 import { characterPhraseParts } from '../utils/characterPhrase';
 import CustomSelect from './CustomSelect';
 import Modal from './Modal';
@@ -83,6 +86,7 @@ export default function CampaignsView({
   const campaignForInvite = campaignForInviteId
     ? campaigns.find((c) => c.id === campaignForInviteId) ?? null
     : null;
+  const [playerToRemove, setPlayerToRemove] = useState<{ userId: string; name: string } | null>(null);
   const [playerEmailToInvite, setPlayerEmailToInvite] = useState('');
   const [inviteFeedback, setInviteFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
@@ -201,6 +205,9 @@ export default function CampaignsView({
   const sendInviteMutation = useSendInvite();
   const regenerateCodeMutation = useRegenerateInviteCode();
   const pendingInvitesQuery = usePendingInvites(campaignForInviteId, !!campaignForInviteId);
+  const cancelInviteMutation = useCancelInvite();
+  const removePlayerMutation = useRemovePlayer();
+  const removePreview = useDetachPreview(campaignForInviteId, playerToRemove?.userId, !!playerToRemove);
 
   const MAX_PER_CAMPAIGN = 10;
   const playersCount = campaignForInvite?.players?.length ?? 0;
@@ -268,6 +275,36 @@ export default function CampaignsView({
           toast.success('Código regenerado. O código antigo não funciona mais');
         },
         onError: showManagementErrorToast,
+      },
+    );
+  };
+
+  const handleCancelInvite = (inviteId: string) => {
+    if (!campaignForInvite) return;
+    cancelInviteMutation.mutate(
+      { campaignId: campaignForInvite.id, inviteId },
+      {
+        onSuccess: () => toast.success('Convite cancelado'),
+        onError: showManagementErrorToast,
+      },
+    );
+  };
+
+  const handleConfirmRemovePlayer = () => {
+    if (!campaignForInvite || !playerToRemove) return;
+    const target = playerToRemove;
+    removePlayerMutation.mutate(
+      { campaignId: campaignForInvite.id, userId: target.userId },
+      {
+        onSuccess: () => {
+          toast.success(target.name + ' foi removido da campanha');
+          setPlayerToRemove(null);
+        },
+        // O jogador continua na lista; a confirmação fecha.
+        onError: (error) => {
+          showManagementErrorToast(error);
+          setPlayerToRemove(null);
+        },
       },
     );
   };
@@ -973,7 +1010,10 @@ export default function CampaignsView({
       {/* MODAL: Vincular Jogadores à Campanha (Visão do Mestre) */}
       <Modal
         isOpen={!!campaignForInvite}
-        onClose={() => setCampaignForInviteId(null)}
+        onClose={() => {
+          setCampaignForInviteId(null);
+          setPlayerToRemove(null);
+        }}
         title={`Vincular Jogador • ${campaignForInvite?.name || ''}`}
         icon={<UserPlus className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
@@ -1069,35 +1109,143 @@ export default function CampaignsView({
             )}
           </form>
 
-          {/* 3. Jogadores Atuais */}
+          {/* 3. Convites pendentes */}
           <div className="border-t border-outline-variant/30 pt-4">
-            <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-2 flex items-center gap-1.5">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest flex items-center gap-1.5">
+                <Mail className="w-3.5 h-3.5" />
+                Convites pendentes
+              </label>
+              <span
+                className={`font-sans text-micro font-bold uppercase tracking-widest ${
+                  pendingLimitReached ? 'text-primary' : 'text-on-surface-variant'
+                }`}
+              >
+                Pendentes {pendingCount}/{MAX_PER_CAMPAIGN}
+              </span>
+            </div>
+            {pendingInvitesQuery.isLoading ? (
+              <p className="text-caption text-on-surface-variant/70 italic">Consultando os convites...</p>
+            ) : pendingInvitesQuery.isError ? (
+              <p className="text-caption text-on-surface-variant/70">
+                Não foi possível carregar os convites. Tente novamente em instantes.
+              </p>
+            ) : pendingCount === 0 ? (
+              <p className="text-caption text-on-surface-variant/70 italic">Nenhum convite pendente.</p>
+            ) : (
+              <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                {pendingInvitesQuery.data?.map((invite) => {
+                  const isCancelling =
+                    cancelInviteMutation.isPending && cancelInviteMutation.variables?.inviteId === invite.id;
+                  return (
+                    <div
+                      key={invite.id}
+                      className="bg-surface-container border border-outline-variant/30 p-4 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold text-on-surface truncate" title={invite.inviteeName}>
+                          {invite.inviteeName}
+                        </span>
+                        <span className="block text-xs text-on-surface-variant truncate" title={invite.inviteeEmail}>
+                          {invite.inviteeEmail}
+                        </span>
+                        <span className="block font-sans text-micro font-bold text-on-surface-variant/70 uppercase tracking-widest mt-1">
+                          Enviado em {formatTicketDate(invite.createdAt)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCancelInvite(invite.id)}
+                        disabled={isCancelling}
+                        title={`Cancelar convite para ${invite.inviteeName}`}
+                        aria-label={`Cancelar convite para ${invite.inviteeName}`}
+                        className="shrink-0 w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center text-error border border-error/30 hover:bg-error-container/50 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed rounded-none"
+                      >
+                        {isCancelling ? <Loader2 className="w-4 h-4 animate-spin" /> : <X className="w-4 h-4" />}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 4. Jogadores */}
+          <div className="border-t border-outline-variant/30 pt-4">
+            <label
+              className={`font-sans text-micro font-bold uppercase tracking-widest mb-2 flex items-center gap-1.5 ${
+                playersLimitReached ? 'text-primary' : 'text-on-surface-variant'
+              }`}
+            >
               <Users className="w-3.5 h-3.5" />
-              Jogadores na Campanha ({campaignForInvite?.players?.length || 0})
+              Jogadores {playersCount}/{MAX_PER_CAMPAIGN}
             </label>
-            {campaignForInvite?.players && campaignForInvite.players.length > 0 ? (
-              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                {campaignForInvite.players.map((p) => (
+            {campaignForInvite && campaignForInvite.players.length > 0 ? (
+              <div className="space-y-2 max-h-48 overflow-y-auto custom-scrollbar pr-1">
+                {campaignForInvite.players.map((player) => (
                   <div
-                    key={p.userId}
-                    className="flex items-center justify-between gap-2 px-3 py-1.5 bg-surface-container border border-outline-variant/30 text-xs"
+                    key={player.userId}
+                    className="bg-surface-container border border-outline-variant/30 p-4 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0 flex-1">
-                      <span className="block text-sm font-bold text-on-surface truncate" title={p.name}>{p.name}</span>
-                      {p.email && (
-                        <span className="block text-xs text-on-surface-variant truncate" title={p.email}>{p.email}</span>
+                      <span className="block text-sm font-bold text-on-surface truncate" title={player.name}>
+                        {player.name}
+                      </span>
+                      {player.email && (
+                        <span className="block text-xs text-on-surface-variant truncate" title={player.email}>
+                          {player.email}
+                        </span>
                       )}
                     </div>
-                    <span className="text-micro uppercase font-bold text-on-surface-variant/60 tracking-wider">Jogador</span>
+                    <button
+                      type="button"
+                      onClick={() => setPlayerToRemove({ userId: player.userId, name: player.name })}
+                      title={`Remover ${player.name} da campanha`}
+                      aria-label={`Remover ${player.name} da campanha`}
+                      className="shrink-0 w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center text-error border border-error/30 hover:bg-error-container/50 transition-colors cursor-pointer rounded-none"
+                    >
+                      <UserMinus className="w-4 h-4" />
+                    </button>
                   </div>
                 ))}
               </div>
             ) : (
-              <p className="text-caption text-on-surface-variant/70 italic">Nenhum jogador vinculado ainda.</p>
+              <p className="text-caption text-on-surface-variant/70 italic">
+                Nenhum jogador na campanha ainda. Convide por e-mail ou compartilhe o código.
+              </p>
             )}
           </div>
         </div>
       </Modal>
+
+      {/* SUBMODAL: Confirmar Remoção de Jogador (empilha acima da modal de gestão) */}
+      <ConfirmDeleteModal
+        isOpen={!!playerToRemove}
+        onClose={() => setPlayerToRemove(null)}
+        onConfirm={handleConfirmRemovePlayer}
+        title="Remover Jogador"
+        confirmText="Remover jogador"
+        isLoading={removePlayerMutation.isPending || removePreview.isLoading}
+        description={
+          <p className="font-sans text-xs text-on-surface-variant leading-relaxed">
+            <strong className="text-on-surface">{playerToRemove?.name}</strong> será removido da campanha{' '}
+            <strong className="text-on-surface">{campaignForInvite?.name}</strong>.{' '}
+            {removePreview.isError ? (
+              <>Os personagens desse jogador ficarão sem campanha (as fichas não são perdidas).{' '}</>
+            ) : (
+              removePreview.data && (
+                <>
+                  {renderCharacterPhrase(
+                    removePreview.data.map((item) => item.name),
+                    '(as fichas não são perdidas). Alterações aguardando aprovação do Mestre serão descartadas.',
+                  )}{' '}
+                </>
+              )
+            )}
+            O código de convite da campanha será trocado.
+          </p>
+        }
+      />
 
       {/* MODAL: Entrar em Campanha (Visão do Jogador) */}
       <Modal
