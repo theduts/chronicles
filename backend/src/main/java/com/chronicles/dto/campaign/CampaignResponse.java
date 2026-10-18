@@ -14,9 +14,9 @@ import java.util.UUID;
 public class CampaignResponse {
     private UUID id;
     private String name;
-    private String dmEmail;
+    private String dmName;
     private UUID dmId;
-    private List<String> players;
+    private List<PlayerSummary> players;
     private String subtitulo;
     private String universo;
     private String currentAct;

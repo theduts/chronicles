@@ -94,16 +94,6 @@ public class CampaignController {
         return ResponseEntity.noContent().build();
     }
 
-    @PostMapping("/{id}/players")
-    @Operation(summary = "Adicionar ou ingressar jogador na campanha", description = "Adiciona jogador por convite direto do Mestre ou via código de convite.")
-    public ResponseEntity<CampaignResponse> addPlayer(
-            @PathVariable UUID id,
-            @RequestBody AddPlayerRequest request,
-            @AuthenticationPrincipal User user
-    ) {
-        return ResponseEntity.ok(campaignService.addPlayer(id, request, user));
-    }
-
     @PostMapping("/join")
     @Operation(summary = "Ingressar em campanha via código", description = "Permite que um jogador ingresse em uma campanha usando apenas o código de convite.")
     public ResponseEntity<CampaignResponse> joinCampaign(

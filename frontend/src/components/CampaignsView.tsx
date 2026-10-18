@@ -158,7 +158,7 @@ export default function CampaignsView({
       setJoinFeedback(null);
     },
     onError: (err: any) => {
-      const msg = err.response?.data?.message || 'Código de convite inválido ou erro ao ingressar.';
+      const msg = err.response?.data?.detail || 'Código de convite inválido ou erro ao ingressar.';
       setJoinFeedback({ type: 'error', message: msg });
     },
   });
@@ -421,10 +421,16 @@ export default function CampaignsView({
 
             <div className="border-t border-outline-variant/20 mt-5 pt-4 flex items-center justify-between">
               <span className="font-sans text-micro text-on-surface-variant/50 uppercase tracking-wider">
-                Mestre: <strong className="text-on-surface-variant">{camp.dmEmail === user.email ? 'Você' : camp.dmEmail}</strong>
+                Mestre:{' '}
+                <strong
+                  className="text-on-surface-variant inline-block max-w-[10rem] truncate align-bottom"
+                  title={camp.isDm ? 'Você' : camp.dmName}
+                >
+                  {camp.isDm ? 'Você' : camp.dmName}
+                </strong>
               </span>
               <div className="flex items-center gap-2">
-                {(user.role === 'dm' || camp.isDm || camp.dmEmail === user.email) && (
+                {camp.isDm && (
                   <button
                     type="button"
                     title="Vincular Jogadores à Campanha"
@@ -887,12 +893,17 @@ export default function CampaignsView({
             </label>
             {campaignForInvite?.players && campaignForInvite.players.length > 0 ? (
               <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                {campaignForInvite.players.map((email, idx) => (
+                {campaignForInvite.players.map((p) => (
                   <div
-                    key={idx}
-                    className="flex items-center justify-between px-3 py-1.5 bg-surface-container border border-outline-variant/30 text-xs"
+                    key={p.userId}
+                    className="flex items-center justify-between gap-2 px-3 py-1.5 bg-surface-container border border-outline-variant/30 text-xs"
                   >
-                    <span className="text-on-surface font-medium truncate">{email}</span>
+                    <div className="min-w-0 flex-1">
+                      <span className="block text-sm font-bold text-on-surface truncate" title={p.name}>{p.name}</span>
+                      {p.email && (
+                        <span className="block text-xs text-on-surface-variant truncate" title={p.email}>{p.email}</span>
+                      )}
+                    </div>
                     <span className="text-micro uppercase font-bold text-on-surface-variant/60 tracking-wider">Jogador</span>
                   </div>
                 ))}
