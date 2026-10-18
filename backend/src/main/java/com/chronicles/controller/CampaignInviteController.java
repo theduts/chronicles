@@ -3,6 +3,7 @@ package com.chronicles.controller;
 import com.chronicles.domain.User;
 import com.chronicles.dto.invite.InviteRequest;
 import com.chronicles.dto.invite.InviteSentResponse;
+import com.chronicles.dto.invite.PendingInviteResponse;
 import com.chronicles.dto.invite.ReceivedInviteResponse;
 import com.chronicles.service.CampaignInviteService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -10,6 +11,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -33,7 +35,32 @@ public class CampaignInviteController {
             @Valid @RequestBody InviteRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return ResponseEntity.ok(campaignInviteService.invite(campaignId, request.getEmail(), user));
+        try {
+            return ResponseEntity.ok(campaignInviteService.invite(campaignId, request.getEmail(), user));
+        } catch (DataIntegrityViolationException e) {
+            // Corrida: outro request criou o mesmo PENDING ao mesmo tempo; o resultado é o de "já pendente".
+            return ResponseEntity.ok(InviteSentResponse.uniform());
+        }
+    }
+
+    @GetMapping("/campaigns/{campaignId}/invites")
+    @Operation(summary = "Listar convites pendentes da campanha", description = "O Mestre (ou admin) vê os convites pendentes e ainda válidos, do mais recente ao mais antigo.")
+    public ResponseEntity<List<PendingInviteResponse>> getPendingInvites(
+            @PathVariable UUID campaignId,
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity.ok(campaignInviteService.getPendingInvites(campaignId, user));
+    }
+
+    @DeleteMapping("/campaigns/{campaignId}/invites/{inviteId}")
+    @Operation(summary = "Cancelar convite pendente", description = "O Mestre (ou admin) cancela um convite que ainda está pendente.")
+    public ResponseEntity<Void> cancel(
+            @PathVariable UUID campaignId,
+            @PathVariable UUID inviteId,
+            @AuthenticationPrincipal User user
+    ) {
+        campaignInviteService.cancel(campaignId, inviteId, user);
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/invites")
