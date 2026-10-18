@@ -1,4 +1,4 @@
-import axios from 'axios';
+import axios, { type AxiosError } from 'axios';
 import { useAppStore } from '../store/useAppStore';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
 
@@ -15,6 +15,26 @@ export const api = axios.create({
     'Content-Type': 'application/json',
   },
 });
+
+/**
+ * Chamado quando um 403/404 vem de uma URL /campaigns/{id}: a tela decide se o usuário perdeu
+ * o acesso à campanha (D-15) e silencia o erro, ou mostra o toast normal.
+ */
+export type CampaignAccessLostHandler = (campaignId: string, error: AxiosError) => void;
+
+let campaignAccessLostHandler: CampaignAccessLostHandler | null = null;
+
+export function setCampaignAccessLostHandler(handler: CampaignAccessLostHandler | null) {
+  campaignAccessLostHandler = handler;
+}
+
+const CAMPAIGN_URL_REGEX = /(?:^|\/)campaigns\/([0-9a-fA-F-]{36})(?:[/?]|$)/;
+
+function extractCampaignId(url: string | undefined): string | null {
+  if (!url) return null;
+  const match = CAMPAIGN_URL_REGEX.exec(url);
+  return match ? match[1] : null;
+}
 
 api.interceptors.request.use(
   (config) => {
@@ -45,7 +65,14 @@ api.interceptors.response.use(
         // A tela que fez a chamada mostra o próprio erro (evita toast duplicado)
       } else if (status === 429) {
         showRateLimitToast(getRetryAfterSeconds(error));
-      } else if (status === 403 || status === 404 || status >= 500) {
+      } else if (status === 403 || status === 404) {
+        const campaignId = extractCampaignId(error.config?.url);
+        if (campaignAccessLostHandler && campaignId) {
+          campaignAccessLostHandler(campaignId, error);
+        } else {
+          showApiErrorToast(error);
+        }
+      } else if (status >= 500) {
         showApiErrorToast(error);
       }
       // Note: Status 400 is deliberately omitted here. Validation failures are field-mapped

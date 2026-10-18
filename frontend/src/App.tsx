@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from './services/api';
+import { api, setCampaignAccessLostHandler } from './services/api';
 import { Character, Note, ActiveScreen, Campaign } from './types';
 import { useAppStore } from './store/useAppStore';
 import { useNavigationRouting } from './hooks/useNavigationRouting';
@@ -35,6 +35,10 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+// Verificações de acesso perdido em andamento por campanha: várias requisições falhando juntas
+// consultam a lista uma única vez (D-15).
+const accessLostChecks = new Map<string, Promise<boolean>>();
 
 interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -127,6 +131,10 @@ function MainApp() {
 
   const queryClient = useQueryClient();
 
+  const explicitSelectionClearRef = useRef(false);
+  const activeCampaignIdRef = useRef('');
+  const userRoleRef = useRef<'player' | 'dm'>(userRole);
+
   // Convites recebidos pendentes: alimentam o badge do ícone do usuário (sem badge ao carregar ou em erro)
   const receivedInvitesQuery = useReceivedInvites(!!token && !!user);
   const pendingInviteCount = receivedInvitesQuery.isSuccess ? receivedInvitesQuery.data.length : 0;
@@ -178,10 +186,62 @@ function MainApp() {
 
   // Seleção explícita do usuário: atualiza o store e persiste no banco.
   const setActiveCampaignId = (id: string) => {
+    // Limpar de propósito (sair da campanha, acesso perdido) não deve reescolher outra sozinho (D-14).
+    explicitSelectionClearRef.current = !id;
     setLastCampaign(userRole, id || null);
     api.patch('/users/me/last-campaign', { mode: userRole.toUpperCase(), campaignId: id || null })
       .catch((error) => console.error('[LastCampaign] Falha ao salvar última campanha:', error));
   };
+
+  // Valores atuais para o handler de acesso perdido, que é registrado uma única vez.
+  activeCampaignIdRef.current = activeCampaignId;
+  userRoleRef.current = userRole;
+  const setActiveCampaignIdRef = useRef(setActiveCampaignId);
+  setActiveCampaignIdRef.current = setActiveCampaignId;
+
+  // Trocar de modo começa de novo: a limpeza explícita vale só para o modo em que aconteceu.
+  useEffect(() => {
+    explicitSelectionClearRef.current = false;
+  }, [userRole]);
+
+  // D-15: jogador removido com a campanha aberta. O próximo 403/404 de /campaigns/{id} da campanha
+  // selecionada consulta a lista; se ela sumiu, limpa a seleção sem toast. Qualquer outro caso mostra o erro.
+  useEffect(() => {
+    setCampaignAccessLostHandler((campaignId, error) => {
+      if (campaignId !== activeCampaignIdRef.current) {
+        showApiErrorToast(error);
+        return;
+      }
+      let check = accessLostChecks.get(campaignId);
+      if (!check) {
+        check = api
+          .get<any[]>('/campaigns', {
+            params: { role: userRoleRef.current },
+            skipGlobalErrorToast: true,
+          })
+          .then((response) => response.data.some((c) => String(c.id) === campaignId))
+          .finally(() => {
+            accessLostChecks.delete(campaignId);
+          });
+        accessLostChecks.set(campaignId, check);
+      }
+      check
+        .then((stillMember) => {
+          if (stillMember) {
+            showApiErrorToast(error);
+            return;
+          }
+          if (activeCampaignIdRef.current === campaignId) {
+            setActiveCampaignIdRef.current('');
+          }
+          queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+          queryClient.invalidateQueries({ queryKey: ['campaigns-for-character'] });
+          queryClient.invalidateQueries({ queryKey: ['characters'] });
+        })
+        .catch(() => showApiErrorToast(error));
+    });
+    return () => setCampaignAccessLostHandler(null);
+  }, [queryClient]);
 
   const {
     characters,
@@ -248,6 +308,8 @@ function MainApp() {
     if (serverCampaigns === undefined || campaigns !== serverCampaigns) return;
     if (visibleCampaigns.length > 0) {
       const exists = visibleCampaigns.some(c => c.id === activeCampaignId);
+      // Seleção esvaziada de propósito (saiu da campanha): não reescolher sozinho (D-14).
+      if (!activeCampaignId && explicitSelectionClearRef.current) return;
       if (!exists) {
         // Lista já sincronizada: a campanha escolhida automaticamente também é salva no banco.
         setActiveCampaignId(visibleCampaigns[0].id);
