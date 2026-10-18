@@ -135,8 +135,8 @@ function MainApp() {
       return response.data.map(c => ({
         id: String(c.id),
         name: c.name,
-        dmEmail: c.dmEmail || '',
-        players: c.players || [],
+        dmName: c.dmName || '',
+        players: Array.isArray(c.players) ? c.players : [],
         subtitulo: c.subtitulo,
         universo: c.universo,
         lore: c.lore,
@@ -224,17 +224,12 @@ function MainApp() {
   }, [showCreateCampaignModal]);
 
   // Campaign dropdown visibility filter
-  const visibleCampaigns = campaigns.filter(c => {
-    if (!user) return false;
-    const userName = (user.name || user.username || '').toLowerCase();
-    const userEmail = (user.email || '').toLowerCase();
-    const isDM = userRole === 'dm';
-    if (isDM) {
-      return (c.isDm === true) || (!!c.dmEmail && (c.dmEmail.toLowerCase() === userEmail || c.dmEmail.toLowerCase() === userName));
-    } else {
-      return (c.players || []).some(p => p && (p.toLowerCase() === userEmail || p.toLowerCase() === userName));
-    }
-  });
+  // O servidor já filtra por papel (role=dm|player); não há mais e-mails de outros usuários para comparar.
+  const visibleCampaigns = !user
+    ? []
+    : userRole === 'dm'
+      ? campaigns.filter(c => c.isDm === true)
+      : campaigns;
 
   useEffect(() => {
     // Só corrige a seleção depois que a lista do servidor foi carregada e sincronizada.

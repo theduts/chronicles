@@ -233,11 +233,17 @@ export interface Note {
   saveBtnId: string;
 }
 
+export interface PlayerSummary {
+  userId: string;
+  name: string;
+  email?: string; // só chega para o Mestre da campanha e para admin (FR-INV-11)
+}
+
 export interface Campaign {
   id: string;
   name: string;
-  dmEmail: string;
-  players: string[];
+  dmName: string;
+  players: PlayerSummary[];
   subtitulo?: string;
   universo?: 'Medieval' | 'Cyberpunk' | 'Cthullu' | 'Outro';
   lore?: string;

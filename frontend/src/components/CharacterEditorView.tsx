@@ -1009,8 +1009,8 @@ export default function CharacterEditorView({
         return response.data.map((c: any) => ({
           id: String(c.id),
           name: c.name,
-          dmEmail: c.dmEmail || '',
-          players: c.players || [],
+          dmName: c.dmName || '',
+          players: Array.isArray(c.players) ? c.players : [],
           subtitulo: c.subtitulo,
           universo: c.universo,
           lore: c.lore,
