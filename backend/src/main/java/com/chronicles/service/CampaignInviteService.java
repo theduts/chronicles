@@ -181,11 +181,8 @@ public class CampaignInviteService {
                     "Este convite expirou. Peça ao Mestre para convidar você de novo.");
         }
 
+        // enrollPlayer já marca o convite como ACCEPTED (acceptPendingFor); não salvar a entidade de novo.
         enrollPlayer(invite.getCampaign(), user);
-
-        invite.setStatus(CampaignInviteStatus.ACCEPTED);
-        invite.setRespondedAt(now);
-        campaignInviteRepository.save(invite);
     }
 
     @Transactional
@@ -207,14 +204,27 @@ public class CampaignInviteService {
      */
     @Transactional
     public void enrollPlayer(Campaign campaign, User user) {
-        if (campaignPlayerRepository.existsByCampaignIdAndUserId(campaign.getId(), user.getId())) {
+        UUID campaignId = campaign.getId();
+        // Trava a linha da campanha antes de contar: aceites e joins simultâneos não passam de 10 jogadores (D-22).
+        Campaign locked = campaignRepository.findByIdForUpdate(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
+        if (campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId())) {
+            campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
             return;
         }
 
+        if (campaignPlayerRepository.countByCampaignId(campaignId) >= MAX_PLAYERS_PER_CAMPAIGN) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Campanha cheia.");
+        }
+
         campaignPlayerRepository.save(CampaignPlayer.builder()
-                .id(new CampaignPlayerId(campaign.getId(), user.getId()))
-                .campaign(campaign)
+                .id(new CampaignPlayerId(campaignId, user.getId()))
+                .campaign(locked)
                 .user(user)
                 .build());
+
+        // Qualquer convite PENDING do par (campanha, usuário) fica ACCEPTED (D-23).
+        campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
     }
 }
