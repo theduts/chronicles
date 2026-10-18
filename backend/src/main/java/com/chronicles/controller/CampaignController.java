@@ -6,8 +6,10 @@ import com.chronicles.dto.campaign.CampaignRequest;
 import com.chronicles.dto.campaign.CampaignResponse;
 import com.chronicles.dto.character.CharacterRequest;
 import com.chronicles.dto.character.CharacterResponse;
+import com.chronicles.exception.RateLimitedActionException;
 import com.chronicles.service.CampaignService;
 import com.chronicles.service.CharacterService;
+import com.chronicles.service.JoinRateLimitService;
 import com.chronicles.service.ReviewTicketService;
 import com.chronicles.dto.review.ReviewDecisionRequest;
 import com.chronicles.dto.review.ReviewTicketResponse;
@@ -20,8 +22,10 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
+import java.util.OptionalLong;
 import java.util.UUID;
 
 @RestController
@@ -34,6 +38,7 @@ public class CampaignController {
     private final CampaignService campaignService;
     private final CharacterService characterService;
     private final ReviewTicketService reviewTicketService;
+    private final JoinRateLimitService joinRateLimitService;
 
     @GetMapping
     @Operation(summary = "Listar campanhas", description = "Retorna todas as campanhas em que o usuário atua como Mestre ou Jogador, permitindo filtrar por papel ('dm' ou 'player').")
@@ -100,7 +105,26 @@ public class CampaignController {
             @RequestBody AddPlayerRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return ResponseEntity.ok(campaignService.joinByInviteCode(request.getInviteCode(), user));
+        // Sem @Transactional aqui (como no AuthController): o contador é gravado em transação própria,
+        // depois que a transação do join terminou, e por isso sobrevive ao rollback do 404 (D-17, D-20).
+        joinRateLimitService.checkNotBlocked(user.getId());
+
+        CampaignResponse response;
+        try {
+            response = campaignService.joinByInviteCode(request.getInviteCode(), user);
+        } catch (ResponseStatusException ex) {
+            // Só o 404 de código inválido conta; 400 e 409 passam sem contar (D-17)
+            if (ex.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
+                OptionalLong blockSeconds = joinRateLimitService.recordFailure(user.getId());
+                if (blockSeconds.isPresent()) {
+                    throw new RateLimitedActionException(JoinRateLimitService.BLOCK_DETAIL, blockSeconds.getAsLong());
+                }
+            }
+            throw ex;
+        }
+
+        joinRateLimitService.recordSuccess(user.getId());
+        return ResponseEntity.ok(response);
     }
 
 
