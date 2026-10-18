@@ -5,8 +5,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
-import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users } from 'lucide-react';
+import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut } from 'lucide-react';
 import { Campaign } from '../types';
+import { useAppStore } from '../store/useAppStore';
+import { useLeaveCampaign, useDetachPreview } from '../hooks/useCampaignManagement';
+import { characterPhraseParts } from '../utils/characterPhrase';
 import CustomSelect from './CustomSelect';
 import Modal from './Modal';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
@@ -24,6 +27,27 @@ interface CampaignsViewProps {
 
 const DEFAULT_IMAGE = "/images/history.webp";
 
+/**
+ * Frase "Aldric e Mira ficarão sem campanha {suffix}" com os nomes em destaque (D-12, D-13).
+ * Retorna null quando não há personagens afetados: a frase inteira é omitida.
+ */
+export function renderCharacterPhrase(names: string[], suffix: string): React.ReactNode {
+  const parts = characterPhraseParts(names);
+  if (!parts) return null;
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.kind === 'name' ? (
+          <strong key={index} className="text-on-surface">{part.value}</strong>
+        ) : (
+          <React.Fragment key={index}>{part.value}</React.Fragment>
+        ),
+      )}{' '}
+      {suffix}
+    </>
+  );
+}
+
 export default function CampaignsView({
   campaigns,
   setCampaigns,
@@ -34,6 +58,8 @@ export default function CampaignsView({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
   const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
+  const [campaignToLeave, setCampaignToLeave] = useState<Campaign | null>(null);
+  const currentUserId = useAppStore((s) => s.user?.id);
 
   // DM Invite Modal states
   const [campaignForInvite, setCampaignForInvite] = useState<Campaign | null>(null);
@@ -119,8 +145,38 @@ export default function CampaignsView({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: ['characters'] });
+      queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      queryClient.invalidateQueries({ queryKey: ['campaigns-for-character'] });
     },
   });
+
+  const leaveCampaignMutation = useLeaveCampaign();
+  const leavePreview = useDetachPreview(campaignToLeave?.id ?? null, currentUserId, !!campaignToLeave);
+  const deletePreview = useDetachPreview(campaignToDelete?.id ?? null, undefined, !!campaignToDelete);
+
+  const handleLeaveCampaign = (camp: Campaign) => {
+    leaveCampaignMutation.mutate(
+      { campaignId: camp.id },
+      {
+        onSuccess: () => {
+          toast.success('Você saiu de ' + camp.name);
+          setCampaignToLeave(null);
+          if (activeCampaignId === camp.id) {
+            setActiveCampaignId('');
+          }
+        },
+        // 403/404/5xx já têm toast no interceptor; os demais status ganham o toast aqui. O card permanece.
+        onError: (error: any) => {
+          const status = error?.response?.status;
+          if (status !== 401 && status !== 403 && status !== 404 && status !== 429 && !(status >= 500)) {
+            showApiErrorToast(error);
+          }
+          setCampaignToLeave(null);
+        },
+      },
+    );
+  };
 
   const addPlayerMutation = useMutation({
     mutationFn: async ({ campaignId, email }: { campaignId: string; email: string }) => {
@@ -458,6 +514,20 @@ export default function CampaignsView({
                     className="p-1.5 text-primary hover:text-on-primary hover:bg-primary/20 border border-primary/30 rounded-none transition-colors cursor-pointer flex items-center justify-center"
                   >
                     <UserPlus className="w-4 h-4" />
+                  </button>
+                )}
+                {!camp.isDm && (
+                  <button
+                    type="button"
+                    title="Sair da Campanha"
+                    aria-label="Sair da Campanha"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCampaignToLeave(camp);
+                    }}
+                    className="w-10 h-10 sm:w-8 sm:h-8 text-error border border-error/30 hover:bg-error-container/50 rounded-none transition-colors cursor-pointer flex items-center justify-center shrink-0"
+                  >
+                    <LogOut className="w-4 h-4" />
                   </button>
                 )}
                 <span className="font-sans text-micro text-primary group-hover:underline font-bold uppercase tracking-widest flex items-center gap-1">
@@ -810,10 +880,52 @@ export default function CampaignsView({
         onClose={() => setCampaignToDelete(null)}
         onConfirm={() => campaignToDelete && handleRemoveCampaign(campaignToDelete.id)}
         title="Remover Campanha"
+        isLoading={deletePreview.isLoading || deleteCampaignMutation.isPending}
         description={
           <>
             Você tem certeza de que deseja remover permanentemente a campanha <strong className="text-on-surface">"{campaignToDelete?.name}"</strong>? Esta ação é irreversível e excluirá todos os dados associados a esta crônica.
+            {deletePreview.isError ? (
+              <> Os personagens desta campanha ficarão sem campanha (as fichas não são perdidas).</>
+            ) : (
+              deletePreview.data && (
+                <>
+                  {' '}
+                  {renderCharacterPhrase(
+                    deletePreview.data.map((item) => item.name),
+                    '(as fichas não são perdidas). Alterações aguardando aprovação do Mestre serão descartadas.',
+                  )}
+                </>
+              )
+            )}
           </>
+        }
+      />
+
+      {/* SUBMODAL: Confirmar Saída da Campanha */}
+      <ConfirmDeleteModal
+        isOpen={!!campaignToLeave}
+        onClose={() => setCampaignToLeave(null)}
+        onConfirm={() => campaignToLeave && handleLeaveCampaign(campaignToLeave)}
+        title="Sair da Campanha"
+        confirmText="Sair da campanha"
+        isLoading={leaveCampaignMutation.isPending || leavePreview.isLoading}
+        description={
+          <p className="font-sans text-xs text-on-surface-variant leading-relaxed">
+            Você deixará a campanha <strong className="text-on-surface">{campaignToLeave?.name}</strong>.{' '}
+            {leavePreview.isError ? (
+              <>Os seus personagens nesta campanha ficarão sem campanha (você não perde as fichas).{' '}</>
+            ) : (
+              leavePreview.data && (
+                <>
+                  {renderCharacterPhrase(
+                    leavePreview.data.map((item) => item.name),
+                    '(você não perde as fichas). Alterações que ainda aguardam aprovação do Mestre serão descartadas.',
+                  )}{' '}
+                </>
+              )
+            )}
+            Para voltar, você precisa de um novo convite ou do código da campanha.
+          </p>
         }
       />
 
