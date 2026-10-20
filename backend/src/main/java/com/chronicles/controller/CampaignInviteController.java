@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -26,6 +27,9 @@ import java.util.UUID;
 @SecurityRequirement(name = "bearerAuth")
 public class CampaignInviteController {
 
+    /** Índice único parcial de V11: no máximo um convite PENDING por (campanha, convidado). */
+    private static final String PENDING_UNIQUE_INDEX = "uq_campaign_invites_pending";
+
     private final CampaignInviteService campaignInviteService;
 
     @PostMapping("/campaigns/{campaignId}/invites")
@@ -38,9 +42,24 @@ public class CampaignInviteController {
         try {
             return ResponseEntity.ok(campaignInviteService.invite(campaignId, request.getEmail(), user));
         } catch (DataIntegrityViolationException e) {
-            // Corrida: outro request criou o mesmo PENDING ao mesmo tempo; o resultado é o de "já pendente".
-            return ResponseEntity.ok(InviteSentResponse.uniform());
+            // Só a corrida de dois PENDING idênticos vira "já pendente". FK de campanha/convidado removidos ou
+            // o check de status são falhas reais e não podem responder "Convite enviado!" (WR-06).
+            if (isDuplicatePendingInvite(e)) {
+                return ResponseEntity.ok(InviteSentResponse.uniform());
+            }
+            throw e;
         }
+    }
+
+    private static boolean isDuplicatePendingInvite(DataIntegrityViolationException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation
+                    && PENDING_UNIQUE_INDEX.equals(violation.getConstraintName())) {
+                return true;
+            }
+        }
+        String message = e.getMostSpecificCause().getMessage();
+        return message != null && message.contains(PENDING_UNIQUE_INDEX);
     }
 
     @GetMapping("/campaigns/{campaignId}/invites")
