@@ -167,10 +167,10 @@ public class CampaignService {
         characterRepository.save(character);
     }
 
-    /** Gera 8 caracteres hexadecimais maiúsculos que ainda não pertencem a nenhuma campanha. */
+    /** Gera 12 caracteres hexadecimais maiúsculos (48 bits) que ainda não pertencem a nenhuma campanha. */
     String generateUniqueInviteCode() {
         for (int attempt = 0; attempt < 5; attempt++) {
-            String code = UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase();
+            String code = UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
             if (campaignRepository.findByInviteCode(code).isEmpty()) {
                 return code;
             }

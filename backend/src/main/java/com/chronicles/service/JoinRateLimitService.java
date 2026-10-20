@@ -56,13 +56,11 @@ public class JoinRateLimitService {
     public OptionalLong recordFailure(UUID userId) {
         Instant now = clock.instant();
 
-        JoinAttempt attempt = joinAttemptRepository.findById(userId)
-                .orElseGet(() -> JoinAttempt.builder()
-                        .userId(userId)
-                        .attemptCount(0)
-                        .firstAttemptAt(now)
-                        .lastAttemptAt(now)
-                        .build());
+        // Garante a linha e a trava para o read-modify-write: falhas simultâneas do mesmo usuário
+        // são serializadas e nenhuma contagem se perde (WR-02).
+        joinAttemptRepository.insertIfAbsent(userId, now);
+        JoinAttempt attempt = joinAttemptRepository.findByIdForUpdate(userId)
+                .orElseThrow(() -> new IllegalStateException("Contador de tentativas do /join não encontrado"));
 
         // D-19: mais de 24h desde a última falha zera o contador (exatamente 24h continua contando)
         if (attempt.getLastAttemptAt().isBefore(now.minus(RESET_AFTER))) {

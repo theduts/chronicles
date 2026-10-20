@@ -333,7 +333,7 @@ class CampaignMembershipTest {
     }
 
     @Test
-    @DisplayName("Regenerate: two distinct 8-hex codes, only the latest works, non-DM is 403")
+    @DisplayName("Regenerate: two distinct 12-hex codes, only the latest works, non-DM is 403")
     void regenerateTwice() throws Exception {
         String first = objectMapper.readTree(mockMvc.perform(post("/api/campaigns/" + campaignId + "/invite-code/regenerate")
                         .header(HttpHeaders.AUTHORIZATION, dmToken))
@@ -344,8 +344,8 @@ class CampaignMembershipTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString()).get("inviteCode").asText();
 
-        assertThat(first).matches("^[0-9A-F]{8}$");
-        assertThat(second).matches("^[0-9A-F]{8}$");
+        assertThat(first).matches("^[0-9A-F]{12}$");
+        assertThat(second).matches("^[0-9A-F]{12}$");
         assertThat(first).isNotEqualTo(second);
         assertThat(first).isNotEqualTo(inviteCode);
 

@@ -45,6 +45,21 @@ class JoinRateLimitServiceTest {
 
     private void wireRepository() {
         when(repository.findById(any(UUID.class))).thenAnswer(inv -> Optional.ofNullable(storage.get(inv.<UUID>getArgument(0))));
+        when(repository.findByIdForUpdate(any(UUID.class))).thenAnswer(inv -> Optional.ofNullable(storage.get(inv.<UUID>getArgument(0))));
+        when(repository.insertIfAbsent(any(UUID.class), any(Instant.class))).thenAnswer(inv -> {
+            UUID userId = inv.getArgument(0);
+            Instant now = inv.getArgument(1);
+            if (storage.containsKey(userId)) {
+                return 0;
+            }
+            storage.put(userId, JoinAttempt.builder()
+                    .userId(userId)
+                    .attemptCount(0)
+                    .firstAttemptAt(now)
+                    .lastAttemptAt(now)
+                    .build());
+            return 1;
+        });
         when(repository.save(any(JoinAttempt.class))).thenAnswer(inv -> {
             JoinAttempt attempt = inv.getArgument(0);
             storage.put(attempt.getUserId(), attempt);
