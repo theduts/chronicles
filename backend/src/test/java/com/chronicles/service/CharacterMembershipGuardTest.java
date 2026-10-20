@@ -228,6 +228,66 @@ class CharacterMembershipGuardTest {
         assertThat(reloaded.getCampaignId()).isEqualTo(campaign.getId());
     }
 
+    private Character saveLinkedCharacterOf(User owner, UUID campaignId) {
+        return characterRepository.save(Character.builder()
+                .user(owner)
+                .name(uniqueName())
+                .campaignId(campaignId)
+                .currentLevel(1)
+                .xp(0)
+                .sheet(CharacterSheet.builder().build())
+                .build());
+    }
+
+    @Test
+    @DisplayName("POST /api/campaigns/{id}/characters/{id}/level-up: {id} diferente da campanha do personagem responde 400 e nada muda")
+    void levelUpViaCampaignRoute_routeCampaignMismatch_rejectedAndUnchanged() throws Exception {
+        Campaign otherCampaign = campaignRepository.save(Campaign.builder()
+                .name("Outra Campanha")
+                .dm(dm)
+                .inviteCode("O" + UUID.randomUUID().toString().replace("-", "").substring(0, 8))
+                .build());
+        Character character = saveLinkedCharacterOf(member, campaign.getId());
+
+        mockMvc.perform(post("/api/campaigns/" + otherCampaign.getId() + "/characters/" + character.getId() + "/level-up")
+                        .header(HttpHeaders.AUTHORIZATION, token(dm)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Este personagem não pertence a esta campanha"));
+
+        Character reloaded = characterRepository.findById(character.getId()).orElseThrow();
+        assertThat(reloaded.getCurrentLevel()).isEqualTo(1);
+        assertThat(reloaded.getCampaignId()).isEqualTo(campaign.getId());
+    }
+
+    @Test
+    @DisplayName("POST /api/campaigns/{id}/characters/{id}/level-up: Mestre sem relação não evolui personagem vinculado a outra campanha")
+    void levelUpViaCampaignRoute_unrelatedDmOnLinkedForeignCharacter_rejectedAndUnchanged() throws Exception {
+        Character character = saveLinkedCharacterOf(member, campaign.getId());
+        Campaign rogue = rogueCampaign();
+
+        mockMvc.perform(post("/api/campaigns/" + rogue.getId() + "/characters/" + character.getId() + "/level-up")
+                        .header(HttpHeaders.AUTHORIZATION, token(rogue.getDm()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(levelUpBody("Capturado", rogue.getId())))
+                .andExpect(status().isBadRequest());
+
+        Character reloaded = characterRepository.findById(character.getId()).orElseThrow();
+        assertThat(reloaded.getCampaignId()).isEqualTo(campaign.getId());
+        assertThat(reloaded.getCurrentLevel()).isEqualTo(1);
+        assertThat(reloaded.getName()).isEqualTo(character.getName());
+    }
+
+    @Test
+    @DisplayName("POST /api/campaigns/{id}/characters/{id}/level-up: {id} certo e Mestre da campanha evolui (200)")
+    void levelUpViaCampaignRoute_matchingRoute_ok() throws Exception {
+        Character character = saveLinkedCharacterOf(member, campaign.getId());
+
+        mockMvc.perform(post("/api/campaigns/" + campaign.getId() + "/characters/" + character.getId() + "/level-up")
+                        .header(HttpHeaders.AUTHORIZATION, token(dm)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.level").value(2));
+    }
+
     @Test
     @DisplayName("POST /api/characters: estranho vinculando campanha alheia recebe 403 e nada é criado")
     void create_outsiderForeignCampaign_forbidden() throws Exception {
