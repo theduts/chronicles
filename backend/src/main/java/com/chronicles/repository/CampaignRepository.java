@@ -24,6 +24,14 @@ public interface CampaignRepository extends JpaRepository<Campaign, UUID> {
     @Query("select c from Campaign c where c.id = :id")
     Optional<Campaign> findByIdForUpdate(@Param("id") UUID id);
 
+    /**
+     * Resolve a campanha pelo código já com SELECT ... FOR UPDATE. Se uma remoção de jogador está trocando o código
+     * na mesma linha, o Postgres espera o commit e reavalia o filtro: o código antigo deixa de achar a campanha (WR-04).
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Campaign c where c.inviteCode = :inviteCode")
+    Optional<Campaign> findByInviteCodeForUpdate(@Param("inviteCode") String inviteCode);
+
     @Query("SELECT DISTINCT c FROM Campaign c LEFT JOIN c.players p WHERE c.dm.id = :userId OR p.user.id = :userId")
     List<Campaign> findAllForUser(@Param("userId") UUID userId);
 

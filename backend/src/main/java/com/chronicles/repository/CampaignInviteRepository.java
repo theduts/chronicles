@@ -19,6 +19,10 @@ public interface CampaignInviteRepository extends JpaRepository<CampaignInvite, 
 
     Optional<CampaignInvite> findByIdAndInviteeId(UUID id, UUID inviteeId);
 
+    /** Status lido direto do banco (projeção escalar), ignorando a instância em cache do contexto de persistência. */
+    @Query("select i.status from CampaignInvite i where i.id = :id")
+    Optional<CampaignInviteStatus> findStatusById(@Param("id") UUID id);
+
     Optional<CampaignInvite> findByIdAndCampaignId(UUID id, UUID campaignId);
 
     List<CampaignInvite> findAllByInviteeIdAndStatusAndCreatedAtAfterOrderByCreatedAtDesc(

@@ -21,6 +21,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -68,6 +69,9 @@ class CampaignInviteServiceTest {
 
     @Autowired
     private MutableClock clock;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     private User dm;
     private User invitee;
@@ -236,5 +240,32 @@ class CampaignInviteServiceTest {
                         e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
 
         assertThat(campaignPlayerRepository.countByCampaignId(campaign.getId())).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("Accept revalidates the status under the campaign lock: an invite cancelled behind the cached entity answers 409 and enrolls nobody")
+    void shouldNotEnrollWhenInviteWasCancelledBehindTheCachedEntity() {
+        CampaignInvite invite = pendingCreatedAt(START);
+        campaignInviteRepository.flush();
+        // simula o cancelamento de outra transação já comitada: a instância no contexto continua PENDING
+        jdbcTemplate.update("UPDATE campaign_invites SET status = 'CANCELLED' WHERE id = ?", invite.getId());
+
+        assertThatThrownBy(() -> campaignInviteService.accept(invite.getId(), invitee))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+
+        assertThat(campaignPlayerRepository.existsByCampaignIdAndUserId(campaign.getId(), invitee.getId())).isFalse();
+    }
+
+    @Test
+    @DisplayName("Join by code: a code rotated by regenerate no longer finds the campaign (404)")
+    void shouldRejectJoinWithRotatedCode() {
+        String oldCode = campaign.getInviteCode();
+        campaignService.regenerateInviteCode(campaign.getId(), dm);
+
+        assertThatThrownBy(() -> campaignService.joinByInviteCode(oldCode, invitee))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND));
+        assertThat(campaignPlayerRepository.existsByCampaignIdAndUserId(campaign.getId(), invitee.getId())).isFalse();
     }
 }

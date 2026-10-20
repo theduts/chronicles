@@ -200,7 +200,8 @@ public class CampaignService {
 
     @Transactional
     public void removePlayer(UUID campaignId, UUID targetUserId, User actor) {
-        Campaign campaign = campaignRepository.findById(campaignId)
+        // Trava a campanha: a troca do código (FR-INV-10) não corre junto com um join pelo código antigo (WR-04).
+        Campaign campaign = campaignRepository.findByIdForUpdate(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         if (!isDmOrAdmin(campaign, actor)) {
@@ -244,7 +245,7 @@ public class CampaignService {
 
     @Transactional
     public CampaignResponse regenerateInviteCode(UUID campaignId, User actor) {
-        Campaign campaign = campaignRepository.findById(campaignId)
+        Campaign campaign = campaignRepository.findByIdForUpdate(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         if (!isDmOrAdmin(campaign, actor)) {
@@ -303,7 +304,8 @@ public class CampaignService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Código de convite obrigatório");
         }
 
-        Campaign campaign = campaignRepository.findByInviteCode(inviteCode.trim().toUpperCase())
+        // Já com trava de escrita: um código trocado por uma remoção concorrente não é mais aceito (WR-04).
+        Campaign campaign = campaignRepository.findByInviteCodeForUpdate(inviteCode.trim().toUpperCase())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada com este código de convite"));
 
         if (campaign.getDm().getId().equals(user.getId())) {

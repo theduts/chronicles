@@ -54,6 +54,11 @@ public class CampaignInviteService {
         // D-21: toda tentativa autorizada conta, inclusive e-mail inexistente; a linha sobrevive aos 400/409 abaixo.
         inviteRateLimitService.checkAndRecord(actor.getId());
 
+        // Trava a campanha antes dos limites: convites simultâneos não passam de 10 pendentes e não disputam o
+        // índice único do PENDING (WR-04). A trava vale até o fim da transação.
+        campaignRepository.findByIdForUpdate(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+
         Instant now = clock.instant();
 
         // Limites que não dependem do alvo vêm antes da consulta ao usuário: o erro não revela se o e-mail existe.
@@ -128,6 +133,9 @@ public class CampaignInviteService {
     @Transactional
     public void cancel(UUID campaignId, UUID inviteId, User actor) {
         Campaign campaign = loadCampaignForDm(campaignId, actor, "Apenas o Mestre pode cancelar convites");
+        // Mesma trava do aceite: cancelar e aceitar o mesmo convite não correm ao mesmo tempo (WR-04).
+        campaignRepository.findByIdForUpdate(campaignId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         CampaignInvite invite = campaignInviteRepository.findByIdAndCampaignId(inviteId, campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Convite não encontrado"));
@@ -175,7 +183,13 @@ public class CampaignInviteService {
         CampaignInvite invite = campaignInviteRepository.findByIdAndInviteeId(inviteId, user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Convite não encontrado"));
 
-        if (invite.getStatus() != CampaignInviteStatus.PENDING) {
+        // WR-04: trava a campanha e só então revalida o status. Sem isso, um cancelamento que comitou entre a
+        // leitura e o enrollPlayer viraria vínculo. A instância em cache pode estar velha; o status vem do banco.
+        campaignRepository.findByIdForUpdate(invite.getCampaign().getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+        CampaignInviteStatus currentStatus = campaignInviteRepository.findStatusById(inviteId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Convite não encontrado"));
+        if (currentStatus != CampaignInviteStatus.PENDING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este convite não está mais disponível.");
         }
 
