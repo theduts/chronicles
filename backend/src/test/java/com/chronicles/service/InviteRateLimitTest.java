@@ -25,6 +25,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -155,5 +159,32 @@ class InviteRateLimitTest {
                 dm.getId());
 
         assertThat(invite(next.getEmail()).getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("Rate limit: 25 simultaneous attempts commit exactly 10 rows and answer 429 to the other 15")
+    void shouldNotLetParallelAttemptsBypassTheLimit() throws Exception {
+        List<String> emails = new ArrayList<>();
+        for (int i = 0; i < 25; i++) {
+            emails.add("ghost_" + UUID.randomUUID() + "@chronicles.com");
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            List<Future<Integer>> futures = new ArrayList<>();
+            for (String email : emails) {
+                Callable<Integer> call = () -> invite(email).getResponse().getStatus();
+                futures.add(pool.submit(call));
+            }
+            int limited = 0;
+            for (Future<Integer> future : futures) {
+                if (future.get() == 429) {
+                    limited++;
+                }
+            }
+            assertThat(limited).isEqualTo(15);
+            assertThat(attemptRows()).isEqualTo(10);
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

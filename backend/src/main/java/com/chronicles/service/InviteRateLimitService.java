@@ -28,8 +28,15 @@ public class InviteRateLimitService {
     private final InviteAttemptRepository inviteAttemptRepository;
     private final Clock clock;
 
+    /**
+     * Participa da transação do chamador (sem REQUIRES_NEW de propósito: abrir uma segunda conexão com a
+     * primeira ainda presa esgota o pool sob carga). A trava por Mestre vale até o commit do chamador.
+     */
     @Transactional
     public void checkAndRecord(UUID userId) {
+        // Serializa por Mestre até o fim da transação: 30 convites simultâneos não leem todos "0 tentativas" (WR-03).
+        inviteAttemptRepository.lockUser("invite-attempts:" + userId);
+
         Instant now = clock.instant();
         Instant cutoff = now.minus(WINDOW);
 
