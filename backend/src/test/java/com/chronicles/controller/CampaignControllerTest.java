@@ -288,7 +288,8 @@ class CampaignControllerTest {
                         .content(objectMapper.writeValueAsString(joinRequest)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(campaignId))
-                .andExpect(jsonPath("$.players[*].userId", hasItem(player2.getId().toString())));
+                .andExpect(jsonPath("$.players[*].userId", hasItem(player2.getId().toString())))
+                .andExpect(jsonPath("$.inviteCode").doesNotExist());
 
         // 5. a player viewer receives names only: no e-mail key, no DM e-mail (FR-INV-11)
         MvcResult playerView = mockMvc.perform(get("/api/campaigns/" + campaignId)
@@ -301,6 +302,7 @@ class CampaignControllerTest {
                 .andExpect(jsonPath("$.players[0].email").doesNotExist())
                 .andExpect(jsonPath("$.players[1].email").doesNotExist())
                 .andExpect(jsonPath("$.dmEmail").doesNotExist())
+                .andExpect(jsonPath("$.inviteCode").doesNotExist())
                 .andReturn();
         String playerBody = playerView.getResponse().getContentAsString();
         assertThat(playerBody).doesNotContain(dmUser.getEmail());

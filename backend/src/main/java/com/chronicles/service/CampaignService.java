@@ -433,7 +433,7 @@ public class CampaignService {
                 .currentAct(campaign.getCurrentAct())
                 .lore(campaign.getLore())
                 .ilustracao(campaign.getIllustrationUrl())
-                .inviteCode(campaign.getInviteCode())
+                .inviteCode(canSeeEmails ? campaign.getInviteCode() : null) // only the DM/admin may hand out the code (WR-01)
                 .isDm(isDm)
                 .build();
     }
