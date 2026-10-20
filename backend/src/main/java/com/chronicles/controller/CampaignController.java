@@ -167,6 +167,6 @@ public class CampaignController {
             @RequestBody(required = false) CharacterRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return ResponseEntity.ok(characterService.levelUpCharacter(characterId, request, user));
+        return ResponseEntity.ok(characterService.levelUpCharacter(characterId, id, request, user));
     }
 }

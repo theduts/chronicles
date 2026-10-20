@@ -191,12 +191,15 @@ public class CharacterService {
 
     /** Evolui um personagem já atrelado à campanha do Mestre e nunca atrela personagem a campanha (CR-01, D-25). */
     @Transactional
-    public CharacterResponse levelUpCharacter(UUID id, CharacterRequest request, User user) {
-        Character character = characterRepository.findById(id)
+    public CharacterResponse levelUpCharacter(UUID characterId, UUID routeCampaignId, CharacterRequest request, User user) {
+        Character character = characterRepository.findById(characterId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));
 
         if (character.getCampaignId() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este personagem não está atrelado a nenhuma campanha");
+        }
+        if (routeCampaignId != null && !routeCampaignId.equals(character.getCampaignId())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Este personagem não pertence a esta campanha");
         }
 
         Campaign campaign = campaignRepository.findById(character.getCampaignId())
