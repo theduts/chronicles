@@ -113,6 +113,121 @@ class CharacterMembershipGuardTest {
                 .build());
     }
 
+    /** Campanha de um Mestre sem nenhuma relação com os personagens dos testes. */
+    private Campaign rogueCampaign() {
+        User rogue = saveUser("rogue", Role.ROLE_USER);
+        return campaignRepository.save(Campaign.builder()
+                .name("Campanha Rogue")
+                .dm(rogue)
+                .inviteCode("R" + UUID.randomUUID().toString().replace("-", "").substring(0, 8))
+                .build());
+    }
+
+    private String levelUpBody(String name, UUID campaignId) throws Exception {
+        return objectMapper.writeValueAsString(CharacterRequest.builder()
+                .name(name)
+                .campaignId(campaignId)
+                .race("Orc")
+                .classKit("Ladino")
+                .xp(999)
+                .build());
+    }
+
+    private void assertUntouched(Character before) {
+        Character reloaded = characterRepository.findById(before.getId()).orElseThrow();
+        assertThat(reloaded.getCampaignId()).isNull();
+        assertThat(reloaded.getCurrentLevel()).isEqualTo(1);
+        assertThat(reloaded.getXp()).isZero();
+        assertThat(reloaded.getName()).isEqualTo(before.getName());
+        assertThat(reloaded.getRace()).isNull();
+        assertThat(reloaded.getSheetLastLevel()).isNull();
+    }
+
+    @Test
+    @DisplayName("POST /api/characters/{id}/level-up: Mestre sem relação não captura personagem sem campanha (CR-01)")
+    void levelUp_unrelatedDmOnUnlinkedForeignCharacter_rejectedAndUnchanged() throws Exception {
+        Character victim = saveCharacterOf(outsider);
+        Campaign rogue = rogueCampaign();
+
+        mockMvc.perform(post("/api/characters/" + victim.getId() + "/level-up")
+                        .header(HttpHeaders.AUTHORIZATION, token(rogue.getDm()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(levelUpBody("Capturado", rogue.getId())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Este personagem não está atrelado a nenhuma campanha"));
+
+        assertUntouched(victim);
+    }
+
+    @Test
+    @DisplayName("POST /api/campaigns/{id}/characters/{id}/level-up: Mestre sem relação não captura personagem sem campanha (CR-01)")
+    void levelUpViaCampaignRoute_unrelatedDmOnUnlinkedForeignCharacter_rejectedAndUnchanged() throws Exception {
+        Character victim = saveCharacterOf(outsider);
+        Campaign rogue = rogueCampaign();
+
+        mockMvc.perform(post("/api/campaigns/" + rogue.getId() + "/characters/" + victim.getId() + "/level-up")
+                        .header(HttpHeaders.AUTHORIZATION, token(rogue.getDm()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(levelUpBody("Capturado", rogue.getId())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Este personagem não está atrelado a nenhuma campanha"));
+
+        assertUntouched(victim);
+    }
+
+    @Test
+    @DisplayName("POST /api/characters/{id}/level-up: Mestre da campanha do dono também não vincula personagem sem campanha")
+    void levelUp_dmOfOwnersCampaignOnUnlinkedCharacter_rejected() throws Exception {
+        Character character = saveCharacterOf(member);
+
+        mockMvc.perform(post("/api/characters/" + character.getId() + "/level-up")
+                        .header(HttpHeaders.AUTHORIZATION, token(dm))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(levelUpBody(character.getName(), campaign.getId())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Este personagem não está atrelado a nenhuma campanha"));
+
+        Character reloaded = characterRepository.findById(character.getId()).orElseThrow();
+        assertThat(reloaded.getCampaignId()).isNull();
+        assertThat(reloaded.getCurrentLevel()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("POST /api/characters/{id}/level-up: ROLE_ADMIN também não vincula personagem sem campanha")
+    void levelUp_adminOnUnlinkedCharacterWithCampaignId_rejected() throws Exception {
+        Character character = saveCharacterOf(outsider);
+
+        mockMvc.perform(post("/api/characters/" + character.getId() + "/level-up")
+                        .header(HttpHeaders.AUTHORIZATION, token(admin))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(levelUpBody(character.getName(), campaign.getId())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Este personagem não está atrelado a nenhuma campanha"));
+
+        assertThat(characterRepository.findById(character.getId()).orElseThrow().getCampaignId()).isNull();
+    }
+
+    @Test
+    @DisplayName("Fluxo legítimo: dono vincula por PUT e o Mestre da campanha evolui o personagem (200, nível 2)")
+    void levelUp_afterOwnerLinksViaPut_dmLevelsUp() throws Exception {
+        Character character = saveCharacterOf(member);
+
+        mockMvc.perform(put("/api/characters/" + character.getId())
+                        .header(HttpHeaders.AUTHORIZATION, token(member))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(character.getName(), campaign.getId())))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/characters/" + character.getId() + "/level-up")
+                        .header(HttpHeaders.AUTHORIZATION, token(dm)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.level").value(2));
+
+        Character reloaded = characterRepository.findById(character.getId()).orElseThrow();
+        assertThat(reloaded.getCurrentLevel()).isEqualTo(2);
+        assertThat(reloaded.getCampaignId()).isEqualTo(campaign.getId());
+    }
+
     @Test
     @DisplayName("POST /api/characters: estranho vinculando campanha alheia recebe 403 e nada é criado")
     void create_outsiderForeignCampaign_forbidden() throws Exception {
