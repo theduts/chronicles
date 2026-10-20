@@ -64,12 +64,32 @@ class WebConfigRequestLoggingTest {
     }
 
     @Test
-    @DisplayName("POST /api/campaigns/join: continua logado com o prefixo REQUEST DATA e o payload")
-    void joinRoute_stillLogged(CapturedOutput output) throws Exception {
-        String marker = "secret-" + UUID.randomUUID() + "@example.com";
+    @DisplayName("POST /api/campaigns/{id}/%69nvites (caminho codificado): o e-mail do convite não vai para o log")
+    void encodedInviteRoute_emailNotLogged(CapturedOutput output) throws Exception {
+        String email = "secret-" + UUID.randomUUID() + "@example.com";
 
-        send("/api/campaigns/join", "{\"email\":\"" + marker + "\"}");
+        send("/api/campaigns/" + UUID.randomUUID() + "/%69nvites", "{\"email\":\"" + email + "\"}");
 
-        assertThat(output.getAll()).contains("REQUEST DATA: ").contains(marker);
+        assertThat(output.getAll()).doesNotContain(email);
+    }
+
+    @Test
+    @DisplayName("POST /api/campaigns/join: o código de convite não vai para o log")
+    void joinRoute_inviteCodeNotLogged(CapturedOutput output) throws Exception {
+        String marker = "secret-" + UUID.randomUUID();
+
+        send("/api/campaigns/join", "{\"inviteCode\":\"" + marker + "\"}");
+
+        assertThat(output.getAll()).contains("REQUEST DATA: ").doesNotContain(marker);
+    }
+
+    @Test
+    @DisplayName("POST /api/auth/login: a senha não vai para o log")
+    void loginRoute_passwordNotLogged(CapturedOutput output) throws Exception {
+        String password = "pw-" + UUID.randomUUID();
+
+        send("/api/auth/login", "{\"email\":\"a@b.com\",\"password\":\"" + password + "\"}");
+
+        assertThat(output.getAll()).doesNotContain(password);
     }
 }
