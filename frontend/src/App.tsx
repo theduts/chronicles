@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { QueryClient, QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { queryClient } from './queryClient';
 import { api, setCampaignAccessLostHandler } from './services/api';
 import { Character, Note, ActiveScreen, Campaign } from './types';
 import { useAppStore } from './store/useAppStore';
@@ -26,15 +27,6 @@ import { toast } from 'sonner';
 import { showApiErrorToast } from './hooks/useApiErrorToast';
 import { useReceivedInvites, INVITES_KEY } from './hooks/useInvites';
 import CountBadge from './components/common/CountBadge';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      refetchOnWindowFocus: false,
-      retry: 1,
-    },
-  },
-});
 
 // Verificações de acesso perdido em andamento por campanha: várias requisições falhando juntas
 // consultam a lista uma única vez (D-15).
