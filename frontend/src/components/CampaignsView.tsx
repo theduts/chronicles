@@ -406,42 +406,54 @@ export default function CampaignsView({
       ilustracao,
     };
 
-    if (selectedCampaign.id && !selectedCampaign.id.startsWith('camp_')) {
-      updateCampaignMutation.mutate({ id: selectedCampaign.id, payload });
+    const campaignId = selectedCampaign.id;
+    const applyLocalUpdate = () => {
+      setCampaigns(prev => prev.map(c => {
+        if (c.id === campaignId) {
+          return {
+            ...c,
+            name: editCampName.trim(),
+            subtitulo: editCampSubtitle.trim(),
+            universo: editCampUniverse,
+            lore: editCampLore.trim(),
+            ilustracao
+          };
+        }
+        return c;
+      }));
+      setSelectedCampaign(null);
+    };
+
+    if (campaignId && !campaignId.startsWith('camp_')) {
+      // A tela só muda depois que o servidor aceita; em falha o modal fica aberto com o que foi digitado (WR-09).
+      updateCampaignMutation.mutate(
+        { id: campaignId, payload },
+        { onSuccess: applyLocalUpdate, onError: showManagementErrorToast },
+      );
+    } else {
+      applyLocalUpdate();
     }
-
-    setCampaigns(prev => prev.map(c => {
-      if (c.id === selectedCampaign.id) {
-        return {
-          ...c,
-          name: editCampName.trim(),
-          subtitulo: editCampSubtitle.trim(),
-          universo: editCampUniverse,
-          lore: editCampLore.trim(),
-          ilustracao
-        };
-      }
-      return c;
-    }));
-
-    setSelectedCampaign(null);
   };
 
   const handleRemoveCampaign = (id: string) => {
-    if (id && !id.startsWith('camp_')) {
-      deleteCampaignMutation.mutate(id);
-    }
-    setCampaigns(prev => {
-      const remaining = prev.filter(c => c.id !== id);
-      if (remaining.length > 0 && activeCampaignId === id) {
-        setActiveCampaignId(remaining[0].id);
-      } else if (remaining.length === 0 && activeCampaignId === id) {
-        setActiveCampaignId('');
+    const applyLocalRemoval = () => {
+      // O updater fica puro (o StrictMode o roda duas vezes); a troca da campanha ativa, que dispara um PATCH,
+      // acontece fora dele (WR-09).
+      const remaining = campaigns.filter(c => c.id !== id);
+      setCampaigns(prev => prev.filter(c => c.id !== id));
+      if (activeCampaignId === id) {
+        setActiveCampaignId(remaining.length > 0 ? remaining[0].id : '');
       }
-      return remaining;
-    });
-    setCampaignToDelete(null);
-    setSelectedCampaign(null);
+      setCampaignToDelete(null);
+      setSelectedCampaign(null);
+    };
+
+    if (id && !id.startsWith('camp_')) {
+      // Só remove da tela depois que o servidor confirma; em falha o diálogo continua aberto (WR-09).
+      deleteCampaignMutation.mutate(id, { onSuccess: applyLocalRemoval, onError: showManagementErrorToast });
+    } else {
+      applyLocalRemoval();
+    }
   };
 
   const enrichedCampaigns = campaigns.map(camp => {

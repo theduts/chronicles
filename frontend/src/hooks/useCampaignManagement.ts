@@ -63,7 +63,9 @@ export function useCancelInvite() {
     mutationFn: async ({ campaignId, inviteId }: { campaignId: string; inviteId: string }) => {
       await api.delete(`/campaigns/${campaignId}/invites/${inviteId}`);
     },
-    onSuccess: (_data, { campaignId }) => {
+    // onSettled: se o cancelamento falhar (409 já respondido, 404), a lista precisa recarregar,
+    // senão a linha continua na tela com o botão ativo e toda nova tentativa falha igual (WR-09).
+    onSettled: (_data, _error, { campaignId }) => {
       queryClient.invalidateQueries({ queryKey: [...CAMPAIGN_INVITES_KEY, campaignId] });
     },
   });
