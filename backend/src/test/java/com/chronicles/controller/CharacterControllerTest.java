@@ -106,7 +106,7 @@ class CharacterControllerTest {
     }
 
     @Test
-    @DisplayName("CRUD: should create, read, update, submit-review and delete character")
+    @DisplayName("CRUD: should create, read, update, refuse submit-review without campaign and delete character")
     void shouldExecuteFullCharacterLifecycle() throws Exception {
         CharacterRequest request = createSampleRequest("Sir Roderick");
 
@@ -155,7 +155,8 @@ class CharacterControllerTest {
                 .andExpect(jsonPath("$.level").value(2))
                 .andExpect(jsonPath("$.xp").value(1200));
 
-        // 5. Submit for DM review
+        // 5. Submit for DM review without a campaign: no Mestre could answer, so it is refused (WR-07).
+        // The campaign-linked submit flow is covered by CampaignControllerTest and ReviewTicketControllerTest.
         CharacterRequest evolutionRequest = createSampleRequest("Sir Roderick O Bravo");
         evolutionRequest.setLevel(3);
         evolutionRequest.setRace("Anão");
@@ -164,13 +165,12 @@ class CharacterControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, jwtToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(evolutionRequest)))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/characters/" + characterId)
+                        .header(HttpHeaders.AUTHORIZATION, jwtToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.isPendingDMReview").value(true))
-                .andExpect(jsonPath("$.pendingChanges").exists())
-                .andExpect(jsonPath("$.pendingChanges.name").value("Sir Roderick O Bravo"))
-                .andExpect(jsonPath("$.pendingChanges.race").value("Anão"))
-                .andExpect(jsonPath("$.pendingChanges.classKit").value("Guerreiro"))
-                .andExpect(jsonPath("$.pendingChanges.level").value(3));
+                .andExpect(jsonPath("$.isPendingDMReview").value(false));
 
         // 6. Delete character
         mockMvc.perform(delete("/api/characters/" + characterId)

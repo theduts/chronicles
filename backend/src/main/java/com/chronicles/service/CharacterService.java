@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -120,6 +121,11 @@ public class CharacterService {
         }
 
         assertCanLinkCampaign(request.getCampaignId(), user);
+        // Trocar ou remover a campanha com análise pendente deixaria o ticket sem Mestre para decidir (FR-INV-09).
+        if (!Objects.equals(character.getCampaignId(), request.getCampaignId()) && hasPendingReview(character)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Há uma análise pendente; aguarde a decisão do Mestre antes de trocar a campanha.");
+        }
 
         character.setName(request.getName().trim());
         character.setRace(request.getRace());
@@ -159,6 +165,18 @@ public class CharacterService {
 
         assertCanLinkCampaign(request.getCampaignId(), user);
 
+        // Sem campanha não há Mestre para analisar: o ticket ficaria órfão (FR-INV-09).
+        if (character.getCampaignId() == null && request.getCampaignId() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Vincule o personagem a uma campanha antes de pedir análise.");
+        }
+        if (request.getCampaignId() != null
+                && !Objects.equals(character.getCampaignId(), request.getCampaignId())
+                && hasPendingReview(character)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Há uma análise pendente; aguarde a decisão do Mestre antes de trocar a campanha.");
+        }
+
         if (request.getCampaignId() != null) {
             character.setCampaignId(request.getCampaignId());
         }
@@ -172,17 +190,25 @@ public class CharacterService {
         return characterMapper.toResponse(saved);
     }
 
+    private static boolean hasPendingReview(Character character) {
+        return Boolean.TRUE.equals(character.getIsPendingReview()) || character.getProposedSheet() != null;
+    }
+
     /**
      * D-25: o usuário só pode vincular o personagem a uma campanha da qual participa
      * (Mestre ou jogador inscrito); ROLE_ADMIN é liberado. Impede que um jogador removido
      * ou que saiu religue o personagem à campanha antiga.
      */
     private void assertCanLinkCampaign(UUID campaignId, User user) {
-        if (campaignId == null || user.getRole() == Role.ROLE_ADMIN) {
+        if (campaignId == null) {
             return;
         }
+        // A existência vem antes do atalho de admin: id desconhecido é 404, não 500 por violação de FK.
         Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+        if (user.getRole() == Role.ROLE_ADMIN) {
+            return;
+        }
         boolean isDm = campaign.getDm().getId().equals(user.getId());
         if (!isDm && !campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Você não participa desta campanha");

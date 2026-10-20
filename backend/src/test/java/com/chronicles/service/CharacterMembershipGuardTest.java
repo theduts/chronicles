@@ -415,4 +415,51 @@ class CharacterMembershipGuardTest {
                         .content(body(character.getName(), campaign.getId())))
                 .andExpect(status().isForbidden());
     }
+
+    @Test
+    @DisplayName("PUT /api/characters/{id}: remover a campanha com análise pendente responde 409 e mantém vínculo e pendência (WR-07)")
+    void update_unlinkWhilePendingReview_conflict() throws Exception {
+        Character character = saveLinkedCharacterOf(member, campaign.getId());
+        character.setIsPendingReview(true);
+        character.setProposedSheet(CharacterSheet.builder().build());
+        characterRepository.save(character);
+
+        mockMvc.perform(put("/api/characters/" + character.getId())
+                        .header(HttpHeaders.AUTHORIZATION, token(member))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(character.getName(), null)))
+                .andExpect(status().isConflict());
+
+        Character reloaded = characterRepository.findById(character.getId()).orElseThrow();
+        assertThat(reloaded.getCampaignId()).isEqualTo(campaign.getId());
+        assertThat(reloaded.getIsPendingReview()).isTrue();
+    }
+
+    @Test
+    @DisplayName("POST /api/characters/{id}/submit-review: personagem sem campanha responde 400 e não abre análise (WR-07)")
+    void submitReview_withoutCampaign_badRequest() throws Exception {
+        Character character = saveCharacterOf(member);
+
+        mockMvc.perform(post("/api/characters/" + character.getId() + "/submit-review")
+                        .header(HttpHeaders.AUTHORIZATION, token(member))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(character.getName(), null)))
+                .andExpect(status().isBadRequest());
+
+        Character reloaded = characterRepository.findById(character.getId()).orElseThrow();
+        assertThat(reloaded.getIsPendingReview()).isNotEqualTo(true);
+        assertThat(reloaded.getProposedSheet()).isNull();
+    }
+
+    @Test
+    @DisplayName("PUT /api/characters/{id}: ROLE_ADMIN com campanha inexistente recebe 404, não 500 (WR-07)")
+    void update_adminUnknownCampaign_notFound() throws Exception {
+        Character character = saveCharacterOf(member);
+
+        mockMvc.perform(put("/api/characters/" + character.getId())
+                        .header(HttpHeaders.AUTHORIZATION, token(admin))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(character.getName(), UUID.randomUUID())))
+                .andExpect(status().isNotFound());
+    }
 }
