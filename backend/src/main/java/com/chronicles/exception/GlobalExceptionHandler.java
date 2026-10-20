@@ -1,22 +1,32 @@
 package com.chronicles.exception;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.net.URI;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 
+@Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
@@ -121,8 +131,55 @@ public class GlobalExceptionHandler {
                 .body(problemDetail);
     }
 
+    /** UUID malformado em {id}/?userId= e afins: erro do cliente, não 500 (WR-05). */
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ProblemDetail handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "Valor inválido para o parâmetro '" + ex.getName() + "'"
+        );
+        problemDetail.setTitle("Requisição Inválida");
+        problemDetail.setType(URI.create("https://chronicles.rpg/errors/bad-argument"));
+        problemDetail.setProperty("timestamp", Instant.now());
+        return problemDetail;
+    }
+
+    /** Corpo ausente ou JSON ilegível: erro do cliente, não 500 (WR-05). */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ProblemDetail handleUnreadableBody(HttpMessageNotReadableException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.BAD_REQUEST,
+                "Corpo da requisição ausente ou inválido"
+        );
+        problemDetail.setTitle("Requisição Inválida");
+        problemDetail.setType(URI.create("https://chronicles.rpg/errors/bad-argument"));
+        problemDetail.setProperty("timestamp", Instant.now());
+        return problemDetail;
+    }
+
+    /**
+     * Erros de protocolo do próprio framework (405, 415, 406, parâmetro obrigatório ausente, recurso estático
+     * inexistente). Todos implementam ErrorResponse: o status e o corpo vêm da exceção, sem virar 500 (WR-05).
+     */
+    @ExceptionHandler({
+            HttpRequestMethodNotSupportedException.class,
+            HttpMediaTypeNotSupportedException.class,
+            HttpMediaTypeNotAcceptableException.class,
+            MissingServletRequestParameterException.class,
+            NoResourceFoundException.class
+    })
+    public ResponseEntity<ProblemDetail> handleFrameworkClientError(Exception ex) {
+        ErrorResponse errorResponse = (ErrorResponse) ex;
+        return ResponseEntity
+                .status(errorResponse.getStatusCode())
+                .headers(errorResponse.getHeaders())
+                .body(errorResponse.getBody());
+    }
+
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleGenericException(Exception ex) {
+        // Sem este log o 500 some do servidor; a mensagem fica só no log, nunca vai ao cliente (WR-05).
+        log.error("Unhandled exception", ex);
         ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR,
                 "Ocorreu um erro interno inesperado"
@@ -130,7 +187,6 @@ public class GlobalExceptionHandler {
         problemDetail.setTitle("Erro Interno do Servidor");
         problemDetail.setType(URI.create("https://chronicles.rpg/errors/internal-error"));
         problemDetail.setProperty("timestamp", Instant.now());
-        problemDetail.setProperty("detailMessage", ex.getMessage());
         return problemDetail;
     }
 }

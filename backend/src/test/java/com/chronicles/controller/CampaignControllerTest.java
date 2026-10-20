@@ -611,4 +611,17 @@ class CampaignControllerTest {
                     .andExpect(status().isCreated());
         }
     }
+
+    @Test
+    @DisplayName("Client errors stay 4xx: malformed UUID in the path and a missing /join body answer 400, not 500")
+    void shouldAnswer400ForMalformedUuidAndMissingBody() throws Exception {
+        mockMvc.perform(get("/api/campaigns/not-a-uuid/invites")
+                        .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(post("/api/campaigns/join")
+                        .header(HttpHeaders.AUTHORIZATION, playerToken)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isBadRequest());
+    }
 }

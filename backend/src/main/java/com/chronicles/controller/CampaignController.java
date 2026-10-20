@@ -111,7 +111,7 @@ public class CampaignController {
 
         CampaignResponse response;
         try {
-            response = campaignService.joinByInviteCode(request.getInviteCode(), user);
+            response = campaignService.joinByInviteCode(request == null ? null : request.getInviteCode(), user);
         } catch (ResponseStatusException ex) {
             // Só o 404 de código inválido conta; 400 e 409 passam sem contar (D-17)
             if (ex.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
