@@ -91,6 +91,6 @@ public class CharacterController {
             @RequestBody(required = false) CharacterRequest request,
             @AuthenticationPrincipal User user
     ) {
-        return ResponseEntity.ok(characterService.levelUpCharacter(id, request, user));
+        return ResponseEntity.ok(characterService.levelUpCharacter(id, null, request, user));
     }
 }
