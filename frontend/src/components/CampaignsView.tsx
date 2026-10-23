@@ -238,6 +238,7 @@ export default function CampaignsView({
     onError: (err: any) => {
       const status = err.response?.status;
       const detail: unknown = err.response?.data?.detail;
+      const code: unknown = err.response?.data?.code;
       let msg: string;
       if (status === 429) {
         showRateLimitToast(getRetryAfterSeconds(err), {
@@ -245,7 +246,7 @@ export default function CampaignsView({
           message: (countdown) => 'Muitas tentativas com código inválido. Tente novamente em ' + countdown,
         });
         msg = 'Muitas tentativas com código inválido. Aguarde para tentar de novo.';
-      } else if (status === 409 && typeof detail === 'string' && detail.startsWith('Campanha cheia')) {
+      } else if (status === 409 && code === 'CAMPAIGN_FULL') {
         msg = 'Campanha cheia.';
       } else {
         msg = (typeof detail === 'string' && detail) || 'Código de convite inválido ou erro ao ingressar.';

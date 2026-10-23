@@ -81,6 +81,9 @@ public class GlobalExceptionHandler {
         );
         problemDetail.setTitle(ex.getStatusCode().toString());
         problemDetail.setProperty("timestamp", Instant.now());
+        if (ex instanceof CodedResponseStatusException coded) {
+            problemDetail.setProperty("code", coded.getCode());
+        }
         return problemDetail;
     }
 

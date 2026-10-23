@@ -4,6 +4,7 @@ import com.chronicles.domain.*;
 import com.chronicles.dto.invite.InviteSentResponse;
 import com.chronicles.dto.invite.PendingInviteResponse;
 import com.chronicles.dto.invite.ReceivedInviteResponse;
+import com.chronicles.exception.CodedResponseStatusException;
 import com.chronicles.repository.CampaignInviteRepository;
 import com.chronicles.repository.CampaignPlayerRepository;
 import com.chronicles.repository.CampaignRepository;
@@ -240,7 +241,7 @@ public class CampaignInviteService {
         }
 
         if (campaignPlayerRepository.countByCampaignId(campaignId) >= MAX_PLAYERS_PER_CAMPAIGN) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Campanha cheia.");
+            throw new CodedResponseStatusException(HttpStatus.CONFLICT, "Campanha cheia.", CodedResponseStatusException.CAMPAIGN_FULL);
         }
 
         campaignPlayerRepository.save(CampaignPlayer.builder()

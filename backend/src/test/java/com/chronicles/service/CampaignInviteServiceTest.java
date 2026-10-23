@@ -7,6 +7,7 @@ import com.chronicles.domain.CampaignPlayer;
 import com.chronicles.domain.CampaignPlayerId;
 import com.chronicles.domain.Role;
 import com.chronicles.domain.User;
+import com.chronicles.exception.CodedResponseStatusException;
 import com.chronicles.repository.CampaignInviteRepository;
 import com.chronicles.repository.CampaignPlayerRepository;
 import com.chronicles.repository.CampaignRepository;
@@ -196,6 +197,8 @@ class CampaignInviteServiceTest {
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
                     assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.getReason()).isEqualTo("Campanha cheia.");
+                    assertThat(e).isInstanceOfSatisfying(CodedResponseStatusException.class,
+                            coded -> assertThat(coded.getCode()).isEqualTo(CodedResponseStatusException.CAMPAIGN_FULL));
                 });
 
         assertStillPending(invite.getId());
@@ -211,6 +214,8 @@ class CampaignInviteServiceTest {
                 .isInstanceOfSatisfying(ResponseStatusException.class, e -> {
                     assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
                     assertThat(e.getReason()).isEqualTo("Campanha cheia.");
+                    assertThat(e).isInstanceOfSatisfying(CodedResponseStatusException.class,
+                            coded -> assertThat(coded.getCode()).isEqualTo(CodedResponseStatusException.CAMPAIGN_FULL));
                 });
         assertThat(campaignPlayerRepository.existsByCampaignIdAndUserId(campaign.getId(), invitee.getId())).isFalse();
     }

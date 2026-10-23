@@ -3,6 +3,7 @@ package com.chronicles.exception;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +32,11 @@ class GlobalExceptionHandlerTest {
         @PostMapping("/stub/too-large")
         public String tooLarge() {
             throw new MaxUploadSizeExceededException(5L * 1024 * 1024);
+        }
+
+        @GetMapping("/stub/full")
+        public String full() {
+            throw new CodedResponseStatusException(HttpStatus.CONFLICT, "Campanha cheia.", CodedResponseStatusException.CAMPAIGN_FULL);
         }
 
         @GetMapping("/stub/boom")
@@ -68,6 +74,15 @@ class GlobalExceptionHandlerTest {
     void shouldKeep405() throws Exception {
         mockMvc.perform(get("/stub/upload"))
                 .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
+    @DisplayName("a coded 409 carries the stable code next to the message (IN-04)")
+    void shouldExposeStableCode() throws Exception {
+        mockMvc.perform(get("/stub/full"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Campanha cheia."))
+                .andExpect(jsonPath("$.code").value("CAMPAIGN_FULL"));
     }
 
     @Test

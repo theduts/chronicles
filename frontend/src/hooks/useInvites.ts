@@ -37,11 +37,13 @@ const CAMPAIGN_FULL_MESSAGE = 'Campanha cheia. O convite continua pendente; tent
 function handleInviteError(err: any, invalidate: () => void) {
   const status = err?.response?.status;
   const detail: string | undefined = err?.response?.data?.detail;
+  const code: string | undefined = err?.response?.data?.code;
   if (status === 410) {
     toast.error(EXPIRED_MESSAGE);
     invalidate();
   } else if (status === 409) {
-    if (typeof detail === 'string' && detail.startsWith('Campanha cheia')) {
+    // O servidor devolve um código estável no 409; o texto da mensagem pode mudar sem quebrar o comportamento.
+    if (code === 'CAMPAIGN_FULL') {
       // O convite continua pendente: a linha permanece, sem refazer a lista.
       toast.error(CAMPAIGN_FULL_MESSAGE);
     } else {
