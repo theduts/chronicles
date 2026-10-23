@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import PageHeader from './common/PageHeader';
 import { motion, AnimatePresence } from 'motion/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
@@ -87,6 +87,14 @@ export default function CampaignsView({
     ? campaigns.find((c) => c.id === campaignForInviteId) ?? null
     : null;
   const [playerToRemove, setPlayerToRemove] = useState<{ userId: string; name: string } | null>(null);
+  // A campanha pode sair da lista (excluída em outro lugar, acesso perdido) com a gestão aberta: sem limpar os ids,
+  // a confirmação de remoção ficava aberta com o nome em branco e a busca de convites pendentes continuava rodando.
+  useEffect(() => {
+    if (campaignForInviteId && !campaignForInvite) {
+      setCampaignForInviteId(null);
+      setPlayerToRemove(null);
+    }
+  }, [campaignForInviteId, campaignForInvite]);
   const [playerEmailToInvite, setPlayerEmailToInvite] = useState('');
   const [inviteFeedback, setInviteFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [codeCopied, setCodeCopied] = useState(false);
