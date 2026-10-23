@@ -214,6 +214,7 @@ export default function CampaignsView({
   const removePlayerMutation = useRemovePlayer();
   const removePreview = useDetachPreview(campaignForInviteId, playerToRemove?.userId, !!playerToRemove);
 
+  // Espelha CampaignInviteService.MAX_PLAYERS_PER_CAMPAIGN e MAX_PENDING_INVITES_PER_CAMPAIGN (backend): ao mudar um, mude o outro.
   const MAX_PER_CAMPAIGN = 10;
   const playersCount = campaignForInvite?.players?.length ?? 0;
   const pendingCount = pendingInvitesQuery.data?.length ?? 0;
@@ -1309,7 +1310,7 @@ export default function CampaignsView({
                 setJoinCode(e.target.value.toUpperCase());
                 setJoinFeedback(null);
               }}
-              placeholder="Ex: 8E54BC71"
+              placeholder="Ex: 8E54BC71A2F0"
               className="w-full bg-surface-container border border-outline-variant text-on-surface font-mono tracking-widest text-base px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 uppercase rounded-none"
             />
           </div>
