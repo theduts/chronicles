@@ -200,10 +200,7 @@ export default function CampaignsView({
         },
         // 403/404/5xx já têm toast no interceptor; os demais status ganham o toast aqui. O card permanece.
         onError: (error: any) => {
-          const status = error?.response?.status;
-          if (status !== 401 && status !== 403 && status !== 404 && status !== 429 && !(status >= 500)) {
-            showApiErrorToast(error);
-          }
+          showManagementErrorToast(error);
           setCampaignToLeave(null);
         },
       },
