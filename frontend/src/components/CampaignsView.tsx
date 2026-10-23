@@ -341,7 +341,8 @@ export default function CampaignsView({
 
   const handleCreateCampaign = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCampName.trim()) return;
+    // Duplo clique ou Enter + clique: o modal fica aberto durante a requisição, então a segunda chamada é ignorada.
+    if (createCampaignMutation.isPending || !newCampName.trim()) return;
 
     const ilustracao = newCampIlustracaoType === 'upload' 
       ? newCampIlustracaoBase64 
@@ -392,7 +393,7 @@ export default function CampaignsView({
 
   const handleSaveCampaign = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCampaign || !editCampName.trim()) return;
+    if (updateCampaignMutation.isPending || !selectedCampaign || !editCampName.trim()) return;
 
     const ilustracao = editCampIlustracaoType === 'upload'
       ? editCampIlustracaoBase64
@@ -649,6 +650,7 @@ export default function CampaignsView({
           <div className="flex justify-end w-full">
             <SaveButton
               type="submit"
+              disabled={createCampaignMutation.isPending}
               label="Criar Campanha"
               variant="primary-ghost"
             />
@@ -808,6 +810,7 @@ export default function CampaignsView({
               />
               <SaveButton
                 type="submit"
+                disabled={updateCampaignMutation.isPending}
                 label="Salvar"
                 variant="primary-ghost"
               />
