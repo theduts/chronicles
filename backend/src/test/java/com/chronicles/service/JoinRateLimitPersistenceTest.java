@@ -189,6 +189,17 @@ class JoinRateLimitPersistenceTest {
     }
 
     @Test
+    @DisplayName("IN-05: a code over 20 characters is a 400 before the limiter and leaves no counter")
+    void shouldRejectOversizedCodeWithoutCounting() throws Exception {
+        User player = newUser("longcode");
+
+        MvcResult result = join(player, "A".repeat(21));
+
+        assertThat(result.getResponse().getStatus()).isEqualTo(400);
+        assertThat(attemptCount(player)).isNull();
+    }
+
+    @Test
     @DisplayName("already a member (409) does not count")
     void shouldNotCountConflict() throws Exception {
         User player = newUser("member");

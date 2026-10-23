@@ -102,7 +102,7 @@ public class CampaignController {
     @PostMapping("/join")
     @Operation(summary = "Ingressar em campanha via código", description = "Permite que um jogador ingresse em uma campanha usando apenas o código de convite.")
     public ResponseEntity<CampaignResponse> joinCampaign(
-            @RequestBody AddPlayerRequest request,
+            @Valid @RequestBody AddPlayerRequest request,
             @AuthenticationPrincipal User user
     ) {
         // Sem @Transactional aqui (como no AuthController): a tentativa é reservada em transação própria, antes do

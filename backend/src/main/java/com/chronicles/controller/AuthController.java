@@ -25,6 +25,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Locale;
+
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
@@ -40,7 +42,7 @@ public class AuthController {
     @PostMapping("/register")
     @Operation(summary = "Registrar novo usuário", description = "Cria uma nova conta de usuário e retorna o token JWT.")
     public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
-        String normalizedEmail = request.email().trim().toLowerCase();
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
         String trimmedUsername = request.username().trim();
 
         if (userRepository.existsByEmail(normalizedEmail)) {
@@ -74,7 +76,7 @@ public class AuthController {
 
         loginRateLimitService.checkNotBlocked(ipAddress, identifier);
 
-        User user = userRepository.findByEmail(identifier.toLowerCase())
+        User user = userRepository.findByEmail(identifier.toLowerCase(Locale.ROOT))
                 .or(() -> userRepository.findByUsername(identifier))
                 .orElseGet(() -> {
                     loginRateLimitService.recordFailure(ipAddress, identifier);
