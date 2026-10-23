@@ -208,7 +208,14 @@ public class CampaignInviteService {
         CampaignInvite invite = campaignInviteRepository.findByIdAndInviteeId(inviteId, user.getId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Convite não encontrado"));
 
-        if (invite.getStatus() != CampaignInviteStatus.PENDING) {
+        // Mesma trava e mesma releitura do accept(): recusar não sobrescreve um ACCEPTED ou CANCELLED que
+        // comitou entre a leitura e o save, e o status terminal continua final. A instância em cache pode
+        // estar velha; o status vem do banco.
+        campaignRepository.findByIdForUpdate(invite.getCampaign().getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+        CampaignInviteStatus currentStatus = campaignInviteRepository.findStatusById(inviteId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Convite não encontrado"));
+        if (currentStatus != CampaignInviteStatus.PENDING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Este convite não está mais disponível.");
         }
 
