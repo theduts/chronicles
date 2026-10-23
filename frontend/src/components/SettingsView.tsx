@@ -66,7 +66,10 @@ export default function SettingsView({
   } = useReceivedInvites(isOpen);
   const acceptInvite = useAcceptInvite();
   const declineInvite = useDeclineInvite();
-  // Cada linha trava os dois botões enquanto a sua mutação está pendente (evita clique duplo)
+  // O spinner mostra a linha da última chamada, mas os botões de TODAS as linhas travam enquanto qualquer aceite
+  // ou recusa está pendente: `variables` guarda só a última chamada, e destravar a linha anterior permitiria
+  // clique duplo enquanto a requisição dela ainda está em andamento (IN-06).
+  const anyInviteActionPending = acceptInvite.isPending || declineInvite.isPending;
   const acceptingId = acceptInvite.isPending ? acceptInvite.variables?.id : undefined;
   const decliningId = declineInvite.isPending ? declineInvite.variables?.id : undefined;
 
@@ -169,7 +172,6 @@ export default function SettingsView({
                     {receivedInvites.map((invite) => {
                       const isAccepting = acceptingId === invite.id;
                       const isDeclining = decliningId === invite.id;
-                      const rowBusy = isAccepting || isDeclining;
                       return (
                       <div
                         key={invite.id}
@@ -194,7 +196,7 @@ export default function SettingsView({
                             size="sm"
                             hideLabelOnMobile={false}
                             className="flex-1 sm:flex-none"
-                            disabled={rowBusy}
+                            disabled={anyInviteActionPending}
                             onClick={() => declineInvite.mutate(invite)}
                           />
                           <ActionButton
@@ -204,7 +206,7 @@ export default function SettingsView({
                             size="sm"
                             hideLabelOnMobile={false}
                             className="flex-1 sm:flex-none"
-                            disabled={rowBusy}
+                            disabled={anyInviteActionPending}
                             onClick={() => acceptInvite.mutate(invite)}
                           />
                         </div>
