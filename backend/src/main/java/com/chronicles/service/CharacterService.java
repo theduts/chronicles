@@ -204,7 +204,10 @@ public class CharacterService {
             return;
         }
         // A existência vem antes do atalho de admin: id desconhecido é 404, não 500 por violação de FK.
-        Campaign campaign = campaignRepository.findById(campaignId)
+        // Trava a campanha, como removePlayer e leaveCampaign: sem isso a remoção do jogador podia confirmar entre
+        // esta checagem e o flush do vínculo, e o personagem ficava ligado a uma campanha da qual o dono saiu (WR-03).
+        // A ordem é sempre campanha primeiro, personagens depois. A checagem de participação abaixo roda já com a trava.
+        Campaign campaign = campaignRepository.findByIdForUpdate(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
         if (user.getRole() == Role.ROLE_ADMIN) {
             return;

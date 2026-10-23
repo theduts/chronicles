@@ -228,7 +228,8 @@ public class CampaignService {
 
     @Transactional
     public void leaveCampaign(UUID campaignId, User user) {
-        Campaign campaign = campaignRepository.findById(campaignId)
+        // Trava a campanha como removePlayer: o vínculo de personagem (CharacterService) usa a mesma trava (WR-03).
+        Campaign campaign = campaignRepository.findByIdForUpdate(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         if (campaign.getDm().getId().equals(user.getId())) {
