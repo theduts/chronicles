@@ -18,6 +18,7 @@ import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
@@ -169,15 +170,30 @@ public class GlobalExceptionHandler {
             NoResourceFoundException.class
     })
     public ResponseEntity<ProblemDetail> handleFrameworkClientError(Exception ex) {
-        ErrorResponse errorResponse = (ErrorResponse) ex;
-        return ResponseEntity
-                .status(errorResponse.getStatusCode())
-                .headers(errorResponse.getHeaders())
-                .body(errorResponse.getBody());
+        return toResponseEntity((ErrorResponse) ex);
+    }
+
+    /** Upload acima do limite do multipart: 413 para o cliente, não 500 com erro no log (IN-02). */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ProblemDetail handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
+                HttpStatus.PAYLOAD_TOO_LARGE,
+                "O arquivo enviado excede o tamanho máximo permitido"
+        );
+        problemDetail.setTitle("Arquivo Muito Grande");
+        problemDetail.setType(URI.create("https://chronicles.rpg/errors/payload-too-large"));
+        problemDetail.setProperty("timestamp", Instant.now());
+        return problemDetail;
     }
 
     @ExceptionHandler(Exception.class)
-    public ProblemDetail handleGenericException(Exception ex) {
+    public ResponseEntity<ProblemDetail> handleGenericException(Exception ex) {
+        // Qualquer outra exceção do Spring que já carrega status e corpo (parte multipart ausente, binding,
+        // variável de caminho, validação de método...) mantém o status dela em vez de virar 500 (IN-02).
+        if (ex instanceof ErrorResponse errorResponse && !errorResponse.getStatusCode().is5xxServerError()) {
+            return toResponseEntity(errorResponse);
+        }
+
         // Sem este log o 500 some do servidor; a mensagem fica só no log, nunca vai ao cliente (WR-05).
         log.error("Unhandled exception", ex);
         ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
@@ -187,6 +203,13 @@ public class GlobalExceptionHandler {
         problemDetail.setTitle("Erro Interno do Servidor");
         problemDetail.setType(URI.create("https://chronicles.rpg/errors/internal-error"));
         problemDetail.setProperty("timestamp", Instant.now());
-        return problemDetail;
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(problemDetail);
+    }
+
+    private static ResponseEntity<ProblemDetail> toResponseEntity(ErrorResponse errorResponse) {
+        return ResponseEntity
+                .status(errorResponse.getStatusCode())
+                .headers(errorResponse.getHeaders())
+                .body(errorResponse.getBody());
     }
 }
