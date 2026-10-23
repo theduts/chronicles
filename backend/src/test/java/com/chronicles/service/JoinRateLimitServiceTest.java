@@ -72,16 +72,21 @@ class JoinRateLimitServiceTest {
         }).when(repository).delete(any(JoinAttempt.class));
     }
 
+    /** Uma tentativa com código inválido: reserva antes da avaliação e calcula a resposta da falha (404). */
+    private OptionalLong failure(UUID user) {
+        return service.blockSecondsAfterFailure(service.reserveAttempt(user));
+    }
+
     @Test
     @DisplayName("failures 1 and 2 do not block; the 3rd returns 60 seconds")
     void shouldBlockOnThirdFailureForOneMinute() {
         UUID user = UUID.randomUUID();
 
-        assertThat(service.recordFailure(user)).isEmpty();
-        assertThat(service.recordFailure(user)).isEmpty();
+        assertThat(failure(user)).isEmpty();
+        assertThat(failure(user)).isEmpty();
         assertThat(storage.get(user).getBlockedUntil()).isNull();
 
-        OptionalLong third = service.recordFailure(user);
+        OptionalLong third = failure(user);
 
         assertThat(third).hasValue(60L);
         assertThat(storage.get(user).getAttemptCount()).isEqualTo(3);
@@ -96,7 +101,7 @@ class JoinRateLimitServiceTest {
 
         for (int i = 1; i <= 10; i++) {
             clock.advance(Duration.ofMinutes(31));
-            result = service.recordFailure(user);
+            result = failure(user);
             if (i == 5) {
                 assertThat(result).hasValue(300L);
             }
@@ -110,16 +115,16 @@ class JoinRateLimitServiceTest {
     }
 
     @Test
-    @DisplayName("checkNotBlocked throws with the remaining seconds during a block and passes after it")
+    @DisplayName("reserveAttempt throws with the remaining seconds during a block and passes after it")
     void shouldThrowDuringBlockAndPassAfter() {
         UUID user = UUID.randomUUID();
-        service.recordFailure(user);
-        service.recordFailure(user);
-        service.recordFailure(user);
+        failure(user);
+        failure(user);
+        failure(user);
 
         clock.advance(Duration.ofSeconds(30));
 
-        assertThatThrownBy(() -> service.checkNotBlocked(user))
+        assertThatThrownBy(() -> service.reserveAttempt(user))
                 .isInstanceOf(RateLimitedActionException.class)
                 .satisfies(ex -> {
                     RateLimitedActionException rate = (RateLimitedActionException) ex;
@@ -128,42 +133,105 @@ class JoinRateLimitServiceTest {
                 });
 
         clock.advance(Duration.ofSeconds(31));
-        service.checkNotBlocked(user);
+        assertThat(service.reserveAttempt(user)).isEqualTo(4);
     }
 
     @Test
-    @DisplayName("checkNotBlocked never writes, so an attempt during the block does not escalate it")
+    @DisplayName("a reserve during the block never writes, so it does not escalate the block")
     void shouldNotWriteWhenCheckingBlockedUser() {
         UUID user = UUID.randomUUID();
-        service.recordFailure(user);
-        service.recordFailure(user);
-        service.recordFailure(user);
+        failure(user);
+        failure(user);
+        failure(user);
         reset(repository);
         wireRepository();
 
-        assertThatThrownBy(() -> service.checkNotBlocked(user)).isInstanceOf(RateLimitedActionException.class);
+        assertThatThrownBy(() -> service.reserveAttempt(user)).isInstanceOf(RateLimitedActionException.class);
 
         verify(repository, never()).save(any());
         assertThat(storage.get(user).getAttemptCount()).isEqualTo(3);
     }
 
     @Test
-    @DisplayName("checkNotBlocked passes for a user without a row")
+    @DisplayName("reserveAttempt passes for a user without a row and counts the attempt")
     void shouldPassForUnknownUser() {
-        service.checkNotBlocked(UUID.randomUUID());
+        UUID user = UUID.randomUUID();
+
+        assertThat(service.reserveAttempt(user)).isEqualTo(1);
+        assertThat(storage.get(user).getAttemptCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("WR-01: attempts reserved before any result is known already trigger the block, so a burst is capped at 3")
+    void shouldCapParallelBurstAtFirstTier() {
+        UUID user = UUID.randomUUID();
+
+        // três requisições paralelas passam pela reserva sem nenhuma resposta ainda
+        assertThat(service.reserveAttempt(user)).isEqualTo(1);
+        assertThat(service.reserveAttempt(user)).isEqualTo(2);
+        assertThat(service.reserveAttempt(user)).isEqualTo(3);
+
+        // a 4ª e as seguintes da mesma rajada são barradas antes de avaliar o código
+        assertThatThrownBy(() -> service.reserveAttempt(user)).isInstanceOf(RateLimitedActionException.class);
+        assertThatThrownBy(() -> service.reserveAttempt(user)).isInstanceOf(RateLimitedActionException.class);
+        assertThat(storage.get(user).getAttemptCount()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("blockSecondsAfterFailure reports the block only for the attempt that reached a tier")
+    void shouldReportBlockOnlyForTierAttempts() {
+        assertThat(service.blockSecondsAfterFailure(2)).isEmpty();
+        assertThat(service.blockSecondsAfterFailure(3)).hasValue(60L);
+        assertThat(service.blockSecondsAfterFailure(5)).hasValue(300L);
+        assertThat(service.blockSecondsAfterFailure(10)).hasValue(1800L);
+    }
+
+    @Test
+    @DisplayName("releaseAttempt gives back a reservation and clears the provisional block")
+    void shouldReleaseReservationAndClearProvisionalBlock() {
+        UUID user = UUID.randomUUID();
+        failure(user);
+        failure(user);
+        service.reserveAttempt(user);
+        assertThat(storage.get(user).getBlockedUntil()).isNotNull();
+
+        service.releaseAttempt(user);
+
+        assertThat(storage.get(user).getAttemptCount()).isEqualTo(2);
+        assertThat(storage.get(user).getBlockedUntil()).isNull();
+        // o usuário volta a poder tentar
+        assertThat(service.reserveAttempt(user)).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("releaseAttempt of the only reservation removes the row")
+    void shouldDeleteRowWhenLastReservationIsReleased() {
+        UUID user = UUID.randomUUID();
+        service.reserveAttempt(user);
+
+        service.releaseAttempt(user);
+
+        assertThat(storage.get(user)).isNull();
+    }
+
+    @Test
+    @DisplayName("releaseAttempt without a row is a no-op")
+    void shouldIgnoreReleaseWithoutRow() {
+        service.releaseAttempt(UUID.randomUUID());
+        verify(repository, never()).save(any());
     }
 
     @Test
     @DisplayName("last failure 24h plus 1 second ago resets the counter to 1 with no block")
     void shouldResetCounterAfterMoreThan24Hours() {
         UUID user = UUID.randomUUID();
-        service.recordFailure(user);
-        service.recordFailure(user);
-        service.recordFailure(user);
+        failure(user);
+        failure(user);
+        failure(user);
         assertThat(storage.get(user).getBlockedUntil()).isNotNull();
 
         clock.advance(Duration.ofHours(24).plusSeconds(1));
-        OptionalLong result = service.recordFailure(user);
+        OptionalLong result = failure(user);
 
         assertThat(result).isEmpty();
         assertThat(storage.get(user).getAttemptCount()).isEqualTo(1);
@@ -175,11 +243,11 @@ class JoinRateLimitServiceTest {
     @DisplayName("last failure exactly 24h ago keeps counting")
     void shouldKeepCountingAtExactly24Hours() {
         UUID user = UUID.randomUUID();
-        service.recordFailure(user);
-        service.recordFailure(user);
+        failure(user);
+        failure(user);
 
         clock.advance(Duration.ofHours(24));
-        OptionalLong result = service.recordFailure(user);
+        OptionalLong result = failure(user);
 
         assertThat(storage.get(user).getAttemptCount()).isEqualTo(3);
         assertThat(result).hasValue(60L);
@@ -189,8 +257,8 @@ class JoinRateLimitServiceTest {
     @DisplayName("recordSuccess deletes the stored row")
     void shouldDeleteRowOnSuccess() {
         UUID user = UUID.randomUUID();
-        service.recordFailure(user);
-        service.recordFailure(user);
+        failure(user);
+        failure(user);
         assertThat(storage.get(user)).isNotNull();
 
         service.recordSuccess(user);
@@ -210,11 +278,11 @@ class JoinRateLimitServiceTest {
     void shouldTrackUsersIndependently() {
         UUID blocked = UUID.randomUUID();
         UUID other = UUID.randomUUID();
-        service.recordFailure(blocked);
-        service.recordFailure(blocked);
-        service.recordFailure(blocked);
+        failure(blocked);
+        failure(blocked);
+        failure(blocked);
 
-        assertThatThrownBy(() -> service.checkNotBlocked(blocked)).isInstanceOf(RateLimitedActionException.class);
-        service.checkNotBlocked(other);
+        assertThatThrownBy(() -> service.reserveAttempt(blocked)).isInstanceOf(RateLimitedActionException.class);
+        assertThat(service.reserveAttempt(other)).isEqualTo(1);
     }
 }

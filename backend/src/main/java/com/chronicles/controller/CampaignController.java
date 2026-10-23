@@ -105,20 +105,24 @@ public class CampaignController {
             @RequestBody AddPlayerRequest request,
             @AuthenticationPrincipal User user
     ) {
-        // Sem @Transactional aqui (como no AuthController): o contador é gravado em transação própria,
-        // depois que a transação do join terminou, e por isso sobrevive ao rollback do 404 (D-17, D-20).
-        joinRateLimitService.checkNotBlocked(user.getId());
+        // Sem @Transactional aqui (como no AuthController): a tentativa é reservada em transação própria, antes do
+        // join, e por isso sobrevive ao rollback do 404 (D-17, D-20). Decidir e contar num passo só, com a linha
+        // travada, impede que requisições paralelas passem todas pela checagem com o contador ainda baixo (WR-01).
+        int reservedAttempt = joinRateLimitService.reserveAttempt(user.getId());
 
         CampaignResponse response;
         try {
             response = campaignService.joinByInviteCode(request == null ? null : request.getInviteCode(), user);
         } catch (ResponseStatusException ex) {
-            // Só o 404 de código inválido conta; 400 e 409 passam sem contar (D-17)
             if (ex.getStatusCode().value() == HttpStatus.NOT_FOUND.value()) {
-                OptionalLong blockSeconds = joinRateLimitService.recordFailure(user.getId());
+                // Só o 404 de código inválido conta: a tentativa reservada fica contada
+                OptionalLong blockSeconds = joinRateLimitService.blockSecondsAfterFailure(reservedAttempt);
                 if (blockSeconds.isPresent()) {
                     throw new RateLimitedActionException(JoinRateLimitService.BLOCK_DETAIL, blockSeconds.getAsLong());
                 }
+            } else {
+                // 400 e 409 passam sem contar (D-17): devolve a tentativa reservada
+                joinRateLimitService.releaseAttempt(user.getId());
             }
             throw ex;
         }
