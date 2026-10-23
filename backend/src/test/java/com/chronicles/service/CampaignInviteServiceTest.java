@@ -263,6 +263,25 @@ class CampaignInviteServiceTest {
     }
 
     @Test
+    @DisplayName("Decline revalidates the status under the campaign lock: an invite accepted or cancelled behind the cached entity answers 409 and keeps its final status")
+    void shouldNotOverwriteFinalStatusOnDeclineBehindTheCachedEntity() {
+        CampaignInvite invite = pendingCreatedAt(START);
+        campaignInviteRepository.flush();
+        // simula o cancelamento de outra transação já comitada: a instância no contexto continua PENDING
+        jdbcTemplate.update("UPDATE campaign_invites SET status = 'CANCELLED' WHERE id = ?", invite.getId());
+
+        assertThatThrownBy(() -> campaignInviteService.decline(invite.getId(), invitee))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+
+        // o save do decline não pode ter rodado: o status terminal continua o que o banco tinha
+        campaignInviteRepository.flush();
+        String stored = jdbcTemplate.queryForObject(
+                "SELECT status FROM campaign_invites WHERE id = ?", String.class, invite.getId());
+        assertThat(stored).isEqualTo("CANCELLED");
+    }
+
+    @Test
     @DisplayName("Join by code: a code rotated by regenerate no longer finds the campaign (404)")
     void shouldRejectJoinWithRotatedCode() {
         String oldCode = campaign.getInviteCode();
