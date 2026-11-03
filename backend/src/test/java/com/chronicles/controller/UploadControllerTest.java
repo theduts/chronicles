@@ -39,6 +39,7 @@ import java.util.UUID;
 import java.util.zip.CRC32;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -215,6 +216,21 @@ class UploadControllerTest {
         mockMvc.perform(multipart("/api/uploads/images")
                         .file(file))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("GET /api/uploads/images/{key} is not public and no longer returns image bytes")
+    void getImage_notPublic_noLongerReturnsImageBytes() throws Exception {
+        String testKey = UUID.randomUUID() + ".png";
+
+        // Unauthenticated request is rejected (401 or 403)
+        mockMvc.perform(get("/api/uploads/images/" + testKey))
+                .andExpect(result -> assertThat(result.getResponse().getStatus()).isIn(401, 403));
+
+        // Authenticated request returns 405 Method Not Allowed (only DELETE is mapped), never 200 with bytes
+        mockMvc.perform(get("/api/uploads/images/" + testKey)
+                        .header(HttpHeaders.AUTHORIZATION, authToken))
+                .andExpect(status().isMethodNotAllowed());
     }
 
     private byte[] createPngWithTextChunk() throws Exception {

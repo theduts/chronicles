@@ -71,6 +71,18 @@ npm run dev
 | `MINIO_BUCKET_NAME` | Não | `chronicles-media` | Nome do bucket para armazenamento de mídias. |
 | `VITE_API_URL` | Sim (no build) | `http://localhost:8080` | URL base do backend. **Bakeada no build do frontend** pelo Vite. |
 
+### 3.1. Configuração de Armazenamento e Imagens (S3 / Supabase / MinIO)
+
+Para a arquitetura de armazenamento, provisionamento do bucket no Supabase Storage e detalhes do pipeline de imagens, consulte o guia completo em [docs/storage/README.md](file:///c:/Users/murilo.dutra/Documents/chronicles/docs/storage/README.md).
+
+As variáveis de ambiente dedicadas a armazenamento e cotas de mídia são:
+- `MEDIA_PUBLIC_BASE_URL`: URL pública base para acesso anônimo às imagens do bucket (ex: `https://<projeto>.supabase.co/storage/v1/object/public/chronicles` ou `http://localhost:9000/chronicles`).
+- `MINIO_REGION`: Região S3 do provedor de storage (ex: região do projeto Supabase).
+- `MINIO_BOOTSTRAP_BUCKET`: `true` apenas em desenvolvimento local para criar e aplicar política pública no MinIO; em produção deve ser `false`.
+- `MEDIA_QUOTA_PERSONAL_BYTES`: Cota de armazenamento pessoal por usuário (padrão: `31457280` bytes = 30 MB).
+- `MEDIA_QUOTA_CAMPAIGN_BYTES`: Cota de armazenamento por campanha do Mestre (padrão: `104857600` bytes = 100 MB).
+- `MEDIA_MAX_CONCURRENT_DECODES`: Máximo de slots simultâneos no semáforo de decodificação de imagens para proteção de memória/CPU (padrão: `2`).
+
 ---
 
 ## 4. Construção e Execução de Imagens Docker (Produção / UAT)
