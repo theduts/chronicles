@@ -38,7 +38,7 @@ minio:
   access-key: ${MINIO_ACCESS_KEY:minioadmin}
   secret-key: ${MINIO_SECRET_KEY:minioadmin}
   bucket-name: ${MINIO_BUCKET_NAME:chronicles}
-  bootstrap-bucket: ${MINIO_BOOTSTRAP_BUCKET:true}
+  bootstrap-bucket: ${MINIO_BOOTSTRAP_BUCKET:false}
   region: ${MINIO_REGION:}
 
 # Media pipeline and public delivery configuration
