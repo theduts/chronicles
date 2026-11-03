@@ -50,6 +50,7 @@ import { toRoman, formatDisplayDate } from './ChroniclesView';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
 import { uploadImage } from '../services/api/upload';
+import { showApiErrorToast } from '../hooks/useApiErrorToast';
 
 interface CampaignHistoryViewProps {
   onBack: () => void;
@@ -580,25 +581,17 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [editGeoSecrets, setEditGeoSecrets] = useState('');
   const [editGeoImage, setEditGeoImage] = useState('');
 
-  // Helper for generic file upload (MinIO with base64 fallback)
+  // Helper for generic file upload
   const handleGenericFileUpload = async (file: File, onUrl: (url: string) => void) => {
     try {
       const res = await uploadImage(file, campaignId);
       if (res && res.url) {
         onUrl(res.url);
         toast.success('Imagem enviada com sucesso!');
-        return;
       }
-    } catch {
-      // Fallback to FileReader Data URL
+    } catch (error) {
+      showApiErrorToast(error);
     }
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      if (typeof reader.result === 'string') {
-        onUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   // Map modal / edit states
