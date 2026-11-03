@@ -45,6 +45,9 @@ media:
   public-base-url: ${MEDIA_PUBLIC_BASE_URL:http://localhost:9000/chronicles}
   pipeline:
     max-concurrent-decodes: ${MEDIA_MAX_CONCURRENT_DECODES:2}
+  quota:
+    personal-bytes: ${MEDIA_QUOTA_PERSONAL_BYTES:31457280}
+    campaign-bytes: ${MEDIA_QUOTA_CAMPAIGN_BYTES:104857600}
 
 
 

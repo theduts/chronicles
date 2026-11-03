@@ -4,6 +4,7 @@ import io.minio.BucketExistsArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.RemoveObjectArgs;
 import io.minio.SetBucketPolicyArgs;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -84,6 +85,21 @@ public class MinioFileStorageService implements FileStorageService {
         } catch (Exception e) {
             log.error("Erro ao salvar arquivo no armazenamento: key={}", key, e);
             throw new RuntimeException("Falha ao salvar arquivo no armazenamento", e);
+        }
+    }
+
+    @Override
+    public void remove(String key) {
+        try {
+            minioClient.removeObject(
+                    RemoveObjectArgs.builder()
+                            .bucket(bucketName)
+                            .object(key)
+                            .build()
+            );
+        } catch (Exception e) {
+            log.error("Erro ao remover arquivo do armazenamento: key={}", key, e);
+            throw new RuntimeException("Falha ao remover arquivo do armazenamento", e);
         }
     }
 }

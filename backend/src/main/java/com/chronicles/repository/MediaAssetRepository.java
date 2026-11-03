@@ -14,6 +14,12 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
 
     Optional<MediaAsset> findByStorageKey(String storageKey);
 
+    @Query("SELECT COALESCE(SUM(m.sizeBytes), 0) FROM MediaAsset m WHERE m.ownerId = :ownerId AND m.campaignId IS NULL")
+    long sumPersonalBytes(@Param("ownerId") UUID ownerId);
+
+    @Query("SELECT COALESCE(SUM(m.sizeBytes), 0) FROM MediaAsset m WHERE m.campaignId = :campaignId")
+    long sumCampaignBytes(@Param("campaignId") UUID campaignId);
+
     @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext(:key))) AS locked", nativeQuery = true)
     int lockScope(@Param("key") String key);
 }
