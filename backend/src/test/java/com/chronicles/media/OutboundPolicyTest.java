@@ -71,7 +71,11 @@ class OutboundPolicyTest {
         String[] literals = {
                 "http://127.0.0.1/",
                 "http://[::1]/",
-                "http://169.254.169.254/latest/meta-data"
+                "http://169.254.169.254/latest/meta-data",
+                "http://2130706433/x",
+                "http://127.1/x",
+                "http://0/x",
+                "http://2852039166/x"
         };
 
         for (String lit : literals) {

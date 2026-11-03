@@ -17,7 +17,8 @@ public class OutboundPolicy {
     public static final String DEFAULT_REJECTION_MESSAGE =
             "Endereço não permitido para importação. Use um link público http ou https.";
 
-    private static final Pattern IPV4_PATTERN = Pattern.compile("^\\d{1,3}(\\.\\d{1,3}){3}$");
+    private static final Pattern OKHTTP_IP_LITERAL =
+            Pattern.compile("([0-9a-fA-F]*:[0-9a-fA-F:.]*)|([\\d.]+)");
 
     private final Set<Integer> allowedPorts;
     private final Predicate<InetAddress> extraAllowed;
@@ -70,7 +71,28 @@ public class OutboundPolicy {
 
         if (isIpLiteral(host)) {
             try {
-                InetAddress addr = InetAddress.getByName(host);
+                InetAddress addr;
+                if (host.matches("^\\d+$")) {
+                    try {
+                        long val = Long.parseLong(host);
+                        if (val >= 0 && val <= 0xFFFFFFFFL) {
+                            byte[] bytes = new byte[]{
+                                    (byte) ((val >> 24) & 0xFF),
+                                    (byte) ((val >> 16) & 0xFF),
+                                    (byte) ((val >> 8) & 0xFF),
+                                    (byte) (val & 0xFF)
+                            };
+                            addr = InetAddress.getByAddress(bytes);
+                        } else {
+                            throw new RemoteImageFetchException(DEFAULT_REJECTION_MESSAGE);
+                        }
+                    } catch (NumberFormatException e) {
+                        throw new RemoteImageFetchException(DEFAULT_REJECTION_MESSAGE);
+                    }
+                } else {
+                    addr = InetAddress.getByName(host);
+                }
+
                 if (!isAllowedAddress(addr)) {
                     throw new RemoteImageFetchException(DEFAULT_REJECTION_MESSAGE);
                 }
@@ -92,17 +114,23 @@ public class OutboundPolicy {
 
         byte[] raw = a.getAddress();
         if (raw.length == 16) {
-            // Normalize IPv4-mapped IPv6 (::ffff:0:0/96)
-            boolean isMapped = true;
+            // Check for IPv4-mapped (::ffff:0:0/96) and IPv4-compatible (::/96)
+            boolean first10Zero = true;
             for (int i = 0; i < 10; i++) {
                 if (raw[i] != 0) {
-                    isMapped = false;
+                    first10Zero = false;
                     break;
                 }
             }
-            if (isMapped && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
-                byte[] ipv4 = new byte[]{raw[12], raw[13], raw[14], raw[15]};
-                return isAllowedIpv4(ipv4);
+            if (first10Zero) {
+                if ((raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
+                    byte[] ipv4 = new byte[]{raw[12], raw[13], raw[14], raw[15]};
+                    return isAllowedIpv4(ipv4);
+                }
+                if (raw[10] == 0 && raw[11] == 0) {
+                    byte[] ipv4 = new byte[]{raw[12], raw[13], raw[14], raw[15]};
+                    return isAllowedIpv4(ipv4);
+                }
             }
             return isAllowedIpv6(raw);
         } else if (raw.length == 4) {
@@ -125,10 +153,7 @@ public class OutboundPolicy {
     }
 
     private boolean isIpLiteral(String host) {
-        if (host.contains(":")) {
-            return true;
-        }
-        return IPV4_PATTERN.matcher(host).matches();
+        return OKHTTP_IP_LITERAL.matcher(host).matches();
     }
 
     private boolean isAllowedIpv4(byte[] raw) {
