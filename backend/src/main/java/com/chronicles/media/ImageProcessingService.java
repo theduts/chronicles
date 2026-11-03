@@ -84,13 +84,23 @@ public class ImageProcessingService {
         boolean isJpeg = input.length >= 3
                 && (input[0] & 0xFF) == 0xFF && (input[1] & 0xFF) == 0xD8 && (input[2] & 0xFF) == 0xFF;
 
-        if (!isPng && !isJpeg) {
+        // 5. WebP
+        boolean isWebp = input.length >= 12
+                && input[0] == 'R' && input[1] == 'I' && input[2] == 'F' && input[3] == 'F'
+                && input[8] == 'W' && input[9] == 'E' && input[10] == 'B' && input[11] == 'P';
+
+        if (!isPng && !isJpeg && !isWebp) {
             throw new ImageRejectedException("Formato não suportado. Envie uma imagem PNG, JPEG ou WebP.");
         }
 
-        // 5. APNG check (scan chunks before IDAT for acTL)
+        // APNG check (scan chunks before IDAT for acTL)
         if (isPng) {
             scanPngForAnimation(input);
+        }
+
+        // WebP animation check
+        if (isWebp) {
+            scanWebpForAnimation(input);
         }
 
         // Acquire semaphore slot for decoding
@@ -211,6 +221,35 @@ public class ImageProcessingService {
                 break;
             }
             offset += 12 + length; // 4 len + 4 type + length + 4 crc
+        }
+    }
+
+    private void scanWebpForAnimation(byte[] bytes) {
+        if (bytes.length < 21) {
+            return;
+        }
+        // VP8X chunk: flags byte at offset 20, animation bit = 0x02
+        if (bytes[12] == 'V' && bytes[13] == 'P' && bytes[14] == '8' && bytes[15] == 'X'
+                && (bytes[20] & 0x02) != 0) {
+            throw new ImageRejectedException("WebP animado não é aceito.");
+        }
+
+        // Walk chunks starting at offset 12
+        int offset = 12;
+        while (offset + 8 <= bytes.length) {
+            String fourCC = new String(bytes, offset, 4, StandardCharsets.US_ASCII);
+            if ("ANIM".equals(fourCC) || "ANMF".equals(fourCC)) {
+                throw new ImageRejectedException("WebP animado não é aceito.");
+            }
+            long chunkSize = (bytes[offset + 4] & 0xFFL)
+                    | ((bytes[offset + 5] & 0xFFL) << 8)
+                    | ((bytes[offset + 6] & 0xFFL) << 16)
+                    | ((bytes[offset + 7] & 0xFFL) << 24);
+            long paddedSize = chunkSize + (chunkSize % 2);
+            if (paddedSize < 0 || offset + 8 + paddedSize > Integer.MAX_VALUE) {
+                break;
+            }
+            offset += 8 + (int) paddedSize;
         }
     }
 

@@ -21,6 +21,8 @@
 		<jjwt.version>0.12.5</jjwt.version>
 		<lombok.version>1.18.38</lombok.version>
 		<minio.version>8.5.7</minio.version>
+		<testcontainers.version>1.21.4</testcontainers.version>
+		<imageio-webp.version>3.12.0</imageio-webp.version>
 	</properties>
 
 	<dependencies>
@@ -105,10 +107,28 @@
 			<version>${minio.version}</version>
 		</dependency>
 
+		<!-- TwelveMonkeys WebP ImageIO plugin -->
+		<dependency>
+			<groupId>com.twelvemonkeys.imageio</groupId>
+			<artifactId>imageio-webp</artifactId>
+			<version>${imageio-webp.version}</version>
+		</dependency>
+
+		<!-- OkHttp (version managed by Spring Boot BOM: 4.12.0) -->
+		<dependency>
+			<groupId>com.squareup.okhttp3</groupId>
+			<artifactId>okhttp</artifactId>
+		</dependency>
+
 		<!-- Testing -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.testcontainers</groupId>
+			<artifactId>junit-jupiter</artifactId>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

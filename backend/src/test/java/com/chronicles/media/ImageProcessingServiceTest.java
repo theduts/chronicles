@@ -316,4 +316,63 @@ class ImageProcessingServiceTest {
         result.write(baseJpeg, 2, baseJpeg.length - 2);
         return result.toByteArray();
     }
+
+    @Test
+    @DisplayName("process accepts static lossless 1x1 WebP and recodes to PNG or JPEG")
+    void process_acceptsStaticLosslessWebP() throws Exception {
+        byte[] webp1x1 = java.util.Base64.getDecoder().decode("UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA");
+        ProcessedImage result = service.process(webp1x1);
+
+        assertThat(result.width()).isEqualTo(1);
+        assertThat(result.height()).isEqualTo(1);
+        assertThat(result.contentType()).isIn("image/png", "image/jpeg");
+        assertThat(result.extension()).isIn("png", "jpg");
+
+        BufferedImage decoded = ImageIO.read(new ByteArrayInputStream(result.bytes()));
+        assertThat(decoded).isNotNull();
+        assertThat(decoded.getWidth()).isEqualTo(1);
+        assertThat(decoded.getHeight()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("process rejects animated WebP with ANIM/ANMF chunks before decoding")
+    void process_rejectsAnimatedWebP() {
+        byte[] animatedWebp = java.util.Base64.getDecoder().decode(
+                "UklGRlIAAABXRUJQVlA4WAoAAAASAAAAAAAAAAAAQU5JTQYAAAD/////AABBTk1GJgAAAAAAAAAAAAAAAAEdAHQAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQU5NRgYAAAD/////AAA="
+        );
+        assertThat(new String(animatedWebp, StandardCharsets.ISO_8859_1)).contains("ANMF");
+
+        assertThatThrownBy(() -> service.process(animatedWebp))
+                .isInstanceOf(ImageRejectedException.class)
+                .hasMessageContaining("WebP animado não é aceito.");
+    }
+
+    @Test
+    @DisplayName("process rejects crafted RIFF/WEBP header whose VP8X flag byte has 0x02 set even without ANIM/ANMF chunks")
+    void process_rejectsCraftedVp8xAnimationFlag() {
+        byte[] crafted = new byte[30];
+        System.arraycopy("RIFF".getBytes(StandardCharsets.US_ASCII), 0, crafted, 0, 4);
+        crafted[4] = 22; // size - 8
+        System.arraycopy("WEBP".getBytes(StandardCharsets.US_ASCII), 0, crafted, 8, 4);
+        System.arraycopy("VP8X".getBytes(StandardCharsets.US_ASCII), 0, crafted, 12, 4);
+        crafted[16] = 10; // chunk size = 10
+        crafted[20] = 0x02; // animation flag!
+
+        assertThatThrownBy(() -> service.process(crafted))
+                .isInstanceOf(ImageRejectedException.class)
+                .hasMessageContaining("WebP animado não é aceito.");
+    }
+
+    @Test
+    @DisplayName("process rejects RIFF WAVE audio as unsupported format")
+    void process_rejectsRiffWave() {
+        byte[] wave = new byte[20];
+        System.arraycopy("RIFF".getBytes(StandardCharsets.US_ASCII), 0, wave, 0, 4);
+        wave[4] = 12;
+        System.arraycopy("WAVE".getBytes(StandardCharsets.US_ASCII), 0, wave, 8, 4);
+
+        assertThatThrownBy(() -> service.process(wave))
+                .isInstanceOf(ImageRejectedException.class)
+                .hasMessageContaining("Formato não suportado. Envie uma imagem PNG, JPEG ou WebP.");
+    }
 }
