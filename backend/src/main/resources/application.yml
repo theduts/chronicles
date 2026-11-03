@@ -38,6 +38,13 @@ minio:
   access-key: ${MINIO_ACCESS_KEY:minioadmin}
   secret-key: ${MINIO_SECRET_KEY:minioadmin}
   bucket-name: ${MINIO_BUCKET_NAME:chronicles}
+  bootstrap-bucket: ${MINIO_BOOTSTRAP_BUCKET:true}
+
+# Media pipeline and public delivery configuration
+media:
+  public-base-url: ${MEDIA_PUBLIC_BASE_URL:http://localhost:9000/chronicles}
+  pipeline:
+    max-concurrent-decodes: ${MEDIA_MAX_CONCURRENT_DECODES:2}
 
 
 

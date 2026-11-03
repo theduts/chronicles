@@ -1,18 +1,18 @@
 package com.chronicles.service;
 
 import io.minio.BucketExistsArgs;
-import io.minio.GetObjectArgs;
 import io.minio.MakeBucketArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
+import io.minio.SetBucketPolicyArgs;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 
-import java.io.InputStream;
-import java.util.UUID;
+import java.io.ByteArrayInputStream;
+import java.util.Map;
 
 @Slf4j
 @Service
@@ -24,71 +24,66 @@ public class MinioFileStorageService implements FileStorageService {
     @Value("${minio.bucket-name}")
     private String bucketName;
 
-    @Value("${minio.url}")
-    private String minioUrl;
+    @Value("${minio.bootstrap-bucket:false}")
+    private boolean bootstrapBucketEnabled;
 
-    @Override
-    public String uploadFile(MultipartFile file) {
-        try {
-            ensureBucketExists();
-
-            String originalFilename = file.getOriginalFilename();
-            String extension = "";
-            if (originalFilename != null && originalFilename.contains(".")) {
-                extension = originalFilename.substring(originalFilename.lastIndexOf(".")).toLowerCase();
-            } else {
-                extension = ".png";
-            }
-
-            String generatedFileName = UUID.randomUUID() + extension;
-
-            try (InputStream inputStream = file.getInputStream()) {
-                minioClient.putObject(
-                        PutObjectArgs.builder()
-                                .bucket(bucketName)
-                                .object(generatedFileName)
-                                .stream(inputStream, file.getSize(), -1)
-                                .contentType(file.getContentType() != null ? file.getContentType() : "application/octet-stream")
-                                .build()
-                );
-            }
-
-            return generatedFileName;
-        } catch (Exception e) {
-            log.error("Erro ao fazer upload do arquivo para o MinIO", e);
-            throw new RuntimeException("Falha ao salvar arquivo no armazenamento", e);
+    @PostConstruct
+    public void init() {
+        if (bootstrapBucketEnabled) {
+            bootstrapBucket();
         }
     }
 
-    @Override
-    public String getFileUrl(String fileName) {
-        return String.format("%s/%s/%s", minioUrl, bucketName, fileName);
-    }
-
-    @Override
-    public InputStream getFile(String fileName) {
-        try {
-            return minioClient.getObject(
-                    GetObjectArgs.builder()
-                            .bucket(bucketName)
-                            .object(fileName)
-                            .build()
-            );
-        } catch (Exception e) {
-            log.error("Erro ao obter arquivo do MinIO: {}", fileName, e);
-            throw new RuntimeException("Arquivo não encontrado no armazenamento", e);
-        }
-    }
-
-    private void ensureBucketExists() {
+    public void bootstrapBucket() {
         try {
             boolean exists = minioClient.bucketExists(BucketExistsArgs.builder().bucket(bucketName).build());
             if (!exists) {
                 minioClient.makeBucket(MakeBucketArgs.builder().bucket(bucketName).build());
                 log.info("Bucket '{}' criado com sucesso no MinIO.", bucketName);
             }
+
+            String policyJson = String.format("""
+                {
+                  "Version": "2012-10-17",
+                  "Statement": [
+                    {
+                      "Effect": "Allow",
+                      "Principal": "*",
+                      "Action": ["s3:GetObject"],
+                      "Resource": ["arn:aws:s3:::%s/*"]
+                    }
+                  ]
+                }
+                """, bucketName);
+
+            minioClient.setBucketPolicy(
+                    SetBucketPolicyArgs.builder()
+                            .bucket(bucketName)
+                            .config(policyJson)
+                            .build()
+            );
+            log.info("Política pública de leitura configurada para o bucket '{}' no MinIO.", bucketName);
         } catch (Exception e) {
-            log.warn("Verificação/criação do bucket '{}' no MinIO falhou ou já existe: {}", bucketName, e.getMessage());
+            log.error("Erro ao preparar bucket '{}' no MinIO", bucketName, e);
+            throw new IllegalStateException("Não foi possível preparar o bucket " + bucketName + " (minio.bootstrap-bucket=true)", e);
+        }
+    }
+
+    @Override
+    public void put(String key, byte[] bytes, String contentType) {
+        try {
+            minioClient.putObject(
+                    PutObjectArgs.builder()
+                            .bucket(bucketName)
+                            .object(key)
+                            .stream(new ByteArrayInputStream(bytes), bytes.length, -1)
+                            .contentType(contentType)
+                            .headers(Map.of("Cache-Control", "public, max-age=31536000, immutable"))
+                            .build()
+            );
+        } catch (Exception e) {
+            log.error("Erro ao salvar arquivo no armazenamento: key={}", key, e);
+            throw new RuntimeException("Falha ao salvar arquivo no armazenamento", e);
         }
     }
 }

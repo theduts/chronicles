@@ -16,10 +16,13 @@ Fonte da verdade: `backend/src/main/resources/db/migration/`. **Toda alteração
 | V4 | `V4__notes_campaign_on_delete_set_null.sql` | `notes.campaign_id`: FK passa de `ON DELETE CASCADE` para `ON DELETE SET NULL` (excluir a campanha preserva a anotação como pessoal). |
 | V5 | `V5__login_rate_limiting.sql` | Nova tabela `login_attempts` (rate limiting de login). Ver seção 14. |
 | V6 | `V6__add_last_view_mode.sql` | `users.last_view_mode` (`PLAYER`/`DM`, default `PLAYER`) + `chk_users_last_view_mode`. |
-| V7 | `V7__add_template_columns_to_campaign_npcs.sql` | `campaign_npcs.data JSONB` e `is_template BOOLEAN` + índice parcial `idx_campaign_npcs_template`; seed `system_rules('npc_templates')` com 15 templates oficiais de NPC. |
 | V8 | `V8__add_last_campaign_sessions.sql` | `users.last_campaign_dm_session` e `last_campaign_player_session` (FK `campaigns`, `ON DELETE SET NULL`). |
+| V9 | `V9__create_character_review_tickets_table.sql` | Nova tabela `character_review_tickets` (aprovação e revisão de fichas pelo Mestre). |
+| V10 | `V10__rename_familiares_enhancement_label.sql` | Correção de label em `system_rules('aprimoramentos')`. |
+| V11 | `V11__create_campaign_invites_and_attempt_counters.sql` | Tabelas `campaign_invites`, `join_attempts` e `invite_attempts` (convites e segurança). |
+| V12 | `V12__create_media_assets_and_upload_attempts.sql` | Tabelas `media_assets` (pipeline único e entrega pública de mídia) e `media_upload_attempts` (rate limiting de upload). Ver seção 15. |
 
-> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V8** estão consolidados na seção 14 e nas notas "Atualizado em Vx" de cada seção.
+> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V12** estão consolidados nas seções 14 e 15 e nas notas "Atualizado em Vx" de cada seção.
 
 ---
 
@@ -701,5 +704,54 @@ Como todo o banco de dados já possui 100% das informações:
 2. **Remoção Segura dos Arquivos Físicos:**
    - Apagar os 9 arquivos da pasta `frontend/public/data-mock/` e do bundle em `frontend/dist/data-mock/`.
    - Isso eliminará mais de **680 KB de payloads estáticos desnecessários**, deixando o carregamento inicial mobile instantâneo.
+
+---
+
+## 15. Pipeline Único de Mídia e Armazenamento (`media_assets`, `media_upload_attempts`) - Migration V12
+
+Registrado na Migration `V12__create_media_assets_and_upload_attempts.sql` (Fase 11, v2.1).
+
+### Decisões e Justificativas:
+1. **Pipeline Único e Entrega Direta via S3/MinIO:**
+   - O endpoint `/api/uploads/images/{fileName}` foi descontinuado: o backend não trafega bytes de imagem em leituras.
+   - O MinIO local e o Supabase Storage em produção servem objetos publicamente via `media.public-base-url`.
+   - Imagens são recodificadas no servidor em PNG (quando com canal alfa) ou JPEG (sem alfa, qualidade 0.85), removendo qualquer metadado sensível (Exif, GPS, comentários tEXt).
+2. **Tabela `media_assets`:**
+   - Controla ciclo de vida (status `PENDING` no upload, `CONFIRMED` ao vincular à entidade na Fase 12).
+   - `storage_key`: nome gerado aleatoriamente (`UUID.ext`) para prevenir directory traversal e inferência de nomes originais.
+   - Restrição estrita de `content_type` (`image/png` e `image/jpeg`).
+   - Índices parciais para otimizar cota pessoal (`WHERE campaign_id IS NULL`), por campanha e limpezas por status.
+3. **Tabela `media_upload_attempts`:**
+   - Registra tentativas para cálculo de rate limit móvel (limite de 30 envios/hora por usuário).
+   - Sem Foreign Key para evitar locks transacionais desnecessários em reversões de rollback.
+
+### DDL Aprovado:
+```sql
+CREATE TABLE media_assets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    storage_key VARCHAR(64) NOT NULL UNIQUE,
+    owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    campaign_id UUID NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    content_type VARCHAR(30) NOT NULL CONSTRAINT chk_media_assets_content_type CHECK (content_type IN ('image/png', 'image/jpeg')),
+    size_bytes BIGINT NOT NULL CHECK (size_bytes > 0),
+    width INT NOT NULL,
+    height INT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'PENDING' CONSTRAINT chk_media_assets_status CHECK (status IN ('PENDING', 'CONFIRMED')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    confirmed_at TIMESTAMPTZ NULL
+);
+
+CREATE INDEX idx_media_assets_owner_personal ON media_assets (owner_id) WHERE campaign_id IS NULL;
+CREATE INDEX idx_media_assets_campaign ON media_assets (campaign_id);
+CREATE INDEX idx_media_assets_status_created ON media_assets (status, created_at);
+
+CREATE TABLE media_upload_attempts (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_media_upload_attempts_user_created ON media_upload_attempts (user_id, created_at);
+```
 
 
