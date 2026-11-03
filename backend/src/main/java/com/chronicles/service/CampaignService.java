@@ -40,6 +40,7 @@ public class CampaignService {
     private final CampaignInviteService campaignInviteService;
     private final UserRepository userRepository;
     private final AdminAuditLogger adminAuditLogger;
+    private final com.chronicles.media.MediaAssetService mediaAssetService;
 
     @Transactional(readOnly = true)
     public List<CampaignResponse> getCampaignsForUser(User user) {
@@ -148,6 +149,8 @@ public class CampaignService {
 
         characterRepository.findAllByCampaignId(id)
                 .forEach(c -> detachCharacterFromCampaign(c, user));
+
+        mediaAssetService.deleteByCampaign(id);
 
         campaignRepository.delete(campaign);
     }

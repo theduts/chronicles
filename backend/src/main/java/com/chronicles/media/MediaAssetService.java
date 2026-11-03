@@ -143,6 +143,30 @@ public class MediaAssetService {
     }
 
     @Transactional
+    public void deleteByCampaign(UUID campaignId) {
+        if (campaignId == null) {
+            return;
+        }
+        java.util.List<String> keys = mediaAssetRepository.findStorageKeysByCampaignId(campaignId);
+        if (keys.isEmpty()) {
+            return;
+        }
+        mediaAssetRepository.deleteByCampaignId(campaignId);
+        for (String key : keys) {
+            removeObjectAfterCommit(key);
+        }
+    }
+
+    @Transactional
+    public void deleteAssetAndObject(MediaAsset asset) {
+        if (asset == null) {
+            return;
+        }
+        mediaAssetRepository.delete(asset);
+        removeObjectAfterCommit(asset.getStorageKey());
+    }
+
+    @Transactional
     public void deleteRowOnly(UUID assetId) {
         mediaAssetRepository.deleteById(assetId);
     }

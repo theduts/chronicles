@@ -1,0 +1,197 @@
+package com.chronicles.scheduler;
+
+import com.chronicles.domain.MediaAsset;
+import com.chronicles.domain.Role;
+import com.chronicles.domain.User;
+import com.chronicles.media.DefaultMediaReferenceChecker;
+import com.chronicles.media.MediaAssetService;
+import com.chronicles.media.MediaReferenceChecker;
+import com.chronicles.media.ProcessedImage;
+import com.chronicles.repository.MediaAssetRepository;
+import com.chronicles.repository.UserRepository;
+import com.chronicles.service.FileStorageService;
+import com.chronicles.service.StoredObject;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+@SpringBootTest
+class MediaReconciliationJobTest {
+
+    @Autowired
+    private MediaReconciliationJob defaultJob;
+
+    @MockBean
+    private FileStorageService fileStorageService;
+
+    @Autowired
+    private MediaAssetRepository mediaAssetRepository;
+
+    @Autowired
+    private MediaAssetService mediaAssetService;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private Clock clock;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    private User testUser;
+
+    @BeforeEach
+    void setUp() {
+        String unique = UUID.randomUUID().toString().substring(0, 8);
+        testUser = userRepository.save(User.builder()
+                .username("reconcile_" + unique)
+                .email("reconcile_" + unique + "@chronicles.com")
+                .passwordHash("hashed")
+                .role(Role.ROLE_USER)
+                .isActive(true)
+                .build());
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (testUser != null) {
+            jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id = ?", testUser.getId());
+            userRepository.deleteById(testUser.getId());
+        }
+    }
+
+    private ProcessedImage dummyImage(int sizeBytes) {
+        return new ProcessedImage(new byte[sizeBytes], "image/png", "png", 10, 10);
+    }
+
+    @Test
+    @DisplayName("Objetos no bucket sem registro no banco: >24h é removido, <24h é mantido, fora do padrão regex é ignorado")
+    void reconcile_orphanedObjectsInBucket_checksGraceAndRegexPattern() {
+        Instant now = clock.instant();
+        String staleOrphanKey = UUID.randomUUID() + ".png";
+        String freshOrphanKey = UUID.randomUUID() + ".jpg";
+        String nonStandardKey1 = "avatar.png";
+        String nonStandardKey2 = "outra-pasta/x.jpg";
+
+        StoredObject staleOrphan = new StoredObject(staleOrphanKey, 1024, now.minus(Duration.ofHours(25)));
+        StoredObject freshOrphan = new StoredObject(freshOrphanKey, 2048, now.minus(Duration.ofHours(1)));
+        StoredObject nonStandard1 = new StoredObject(nonStandardKey1, 512, now.minus(Duration.ofDays(30)));
+        StoredObject nonStandard2 = new StoredObject(nonStandardKey2, 512, now.minus(Duration.ofDays(30)));
+
+        when(fileStorageService.list()).thenReturn(List.of(staleOrphan, freshOrphan, nonStandard1, nonStandard2));
+
+        defaultJob.reconcile();
+
+        verify(fileStorageService, times(1)).remove(staleOrphanKey);
+        verify(fileStorageService, never()).remove(freshOrphanKey);
+        verify(fileStorageService, never()).remove(nonStandardKey1);
+        verify(fileStorageService, never()).remove(nonStandardKey2);
+    }
+
+    @Test
+    @DisplayName("Registros no banco sem objeto no bucket: >24h é removido liberando cota, <24h é mantido (upload em andamento)")
+    void reconcile_staleRowsWithoutFile_checksGracePeriod() {
+        Instant now = clock.instant();
+
+        MediaAsset staleMissingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), staleMissingAsset.getId()
+        );
+
+        MediaAsset freshMissingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(1))), freshMissingAsset.getId()
+        );
+
+        // O bucket não contém nenhum desses objetos
+        when(fileStorageService.list()).thenReturn(List.of());
+
+        defaultJob.reconcile();
+
+        assertThat(mediaAssetRepository.findById(staleMissingAsset.getId())).isEmpty();
+        assertThat(mediaAssetRepository.findById(freshMissingAsset.getId())).isPresent();
+    }
+
+    @Test
+    @DisplayName("Asset CONFIRMED sem referência: mantido com flag false; com flag true e checker negativo é removido; com DefaultMediaReferenceChecker é mantido")
+    void reconcile_confirmedUnreferencedAssets_controlledByFlagAndChecker() {
+        Instant now = clock.instant();
+
+        // 1. Com flag false (default): asset CONFIRMED antigo sem referência é mantido
+        MediaAsset confirmedAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET status = 'CONFIRMED', created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), confirmedAsset.getId()
+        );
+        StoredObject confirmedObj = new StoredObject(confirmedAsset.getStorageKey(), 100, now.minus(Duration.ofHours(25)));
+        when(fileStorageService.list()).thenReturn(List.of(confirmedObj));
+
+        defaultJob.reconcile();
+        assertThat(mediaAssetRepository.findById(confirmedAsset.getId())).isPresent();
+
+        // 2. Com flag true e DefaultMediaReferenceChecker: mantido pois checker padrão retorna true
+        MediaReconciliationJob jobWithDefaultChecker = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                new DefaultMediaReferenceChecker(), clock, true
+        );
+        jobWithDefaultChecker.reconcile();
+        assertThat(mediaAssetRepository.findById(confirmedAsset.getId())).isPresent();
+
+        // 3. Com flag true e checker retornando false (não referenciado): removido do banco e storage após commit
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(confirmedAsset.getStorageKey())).thenReturn(false);
+
+        MediaReconciliationJob jobWithMockChecker = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, true
+        );
+
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> jobWithMockChecker.reconcile());
+
+        assertThat(mediaAssetRepository.findById(confirmedAsset.getId())).isEmpty();
+        verify(fileStorageService, times(1)).remove(confirmedAsset.getStorageKey());
+    }
+
+    @Test
+    @DisplayName("Exceção ao remover um objeto órfão não interrompe a reconciliação dos demais")
+    void reconcile_removeFailsForOneOrphan_continuesReconciliation() {
+        Instant now = clock.instant();
+        String failingKey = UUID.randomUUID() + ".png";
+        String succeedingKey = UUID.randomUUID() + ".jpg";
+
+        StoredObject failingOrphan = new StoredObject(failingKey, 1024, now.minus(Duration.ofHours(25)));
+        StoredObject succeedingOrphan = new StoredObject(succeedingKey, 2048, now.minus(Duration.ofHours(25)));
+
+        when(fileStorageService.list()).thenReturn(List.of(failingOrphan, succeedingOrphan));
+        doThrow(new RuntimeException("S3 network glitch")).when(fileStorageService).remove(failingKey);
+
+        defaultJob.reconcile();
+
+        verify(fileStorageService, times(1)).remove(failingKey);
+        verify(fileStorageService, times(1)).remove(succeedingKey);
+    }
+}

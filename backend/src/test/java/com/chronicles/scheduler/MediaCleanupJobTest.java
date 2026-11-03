@@ -1,0 +1,168 @@
+package com.chronicles.scheduler;
+
+import com.chronicles.domain.MediaAsset;
+import com.chronicles.domain.MediaAssetStatus;
+import com.chronicles.domain.Role;
+import com.chronicles.domain.User;
+import com.chronicles.media.MediaAssetService;
+import com.chronicles.media.ProcessedImage;
+import com.chronicles.repository.MediaAssetRepository;
+import com.chronicles.repository.MediaUploadAttemptRepository;
+import com.chronicles.repository.UserRepository;
+import com.chronicles.service.FileStorageService;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.Timestamp;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+@SpringBootTest
+class MediaCleanupJobTest {
+
+    @Autowired
+    private MediaCleanupJob defaultJob;
+
+    @MockBean
+    private FileStorageService fileStorageService;
+
+    @Autowired
+    private MediaUploadAttemptRepository mediaUploadAttemptRepository;
+
+    @Autowired
+    private MediaAssetRepository mediaAssetRepository;
+
+    @Autowired
+    private MediaAssetService mediaAssetService;
+
+    @Autowired
+    private UserRepository userRepository;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private Clock clock;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
+
+    private User testUser;
+
+    @BeforeEach
+    void setUp() {
+        String unique = UUID.randomUUID().toString().substring(0, 8);
+        testUser = userRepository.save(User.builder()
+                .username("cleanuser_" + unique)
+                .email("cleanuser_" + unique + "@chronicles.com")
+                .passwordHash("hashed")
+                .role(Role.ROLE_USER)
+                .isActive(true)
+                .build());
+    }
+
+    @AfterEach
+    void tearDown() {
+        if (testUser != null) {
+            jdbcTemplate.update("DELETE FROM media_upload_attempts WHERE user_id = ?", testUser.getId());
+            jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id = ?", testUser.getId());
+            userRepository.deleteById(testUser.getId());
+        }
+    }
+
+    private ProcessedImage dummyImage(int sizeBytes) {
+        return new ProcessedImage(new byte[sizeBytes], "image/png", "png", 10, 10);
+    }
+
+    @Test
+    @DisplayName("Com pending-enabled=false: remove tentativas com mais de 1h, mantém com menos de 1h e mantém asset PENDING de 25h sem chamar storage")
+    void cleanup_flagFalse_removesStaleAttemptsAndKeepsStalePendingAssets() {
+        Instant now = clock.instant();
+
+        // Tentativas de upload: 61 min atrás (expirada) e 30 min atrás (recente)
+        UUID staleAttemptId = UUID.randomUUID();
+        UUID freshAttemptId = UUID.randomUUID();
+        jdbcTemplate.update(
+                "INSERT INTO media_upload_attempts (id, user_id, created_at) VALUES (?, ?, ?)",
+                staleAttemptId, testUser.getId(), Timestamp.from(now.minus(Duration.ofMinutes(61)))
+        );
+        jdbcTemplate.update(
+                "INSERT INTO media_upload_attempts (id, user_id, created_at) VALUES (?, ?, ?)",
+                freshAttemptId, testUser.getId(), Timestamp.from(now.minus(Duration.ofMinutes(30)))
+        );
+
+        // Asset PENDING com 25h
+        MediaAsset stalePendingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), stalePendingAsset.getId()
+        );
+
+        defaultJob.cleanup();
+
+        assertThat(mediaUploadAttemptRepository.findById(staleAttemptId)).isEmpty();
+        assertThat(mediaUploadAttemptRepository.findById(freshAttemptId)).isPresent();
+        assertThat(mediaAssetRepository.findById(stalePendingAsset.getId())).isPresent();
+        verify(fileStorageService, never()).remove(any());
+    }
+
+    @Test
+    @DisplayName("Com pending-enabled=true: remove PENDING com mais de 24h (banco e storage), mantém PENDING de 23h e mantém CONFIRMED antigo")
+    void cleanup_flagTrue_removesStalePendingAssetsAndKeepsFreshAndConfirmed() {
+        Instant now = clock.instant();
+
+        MediaCleanupJob jobWithPendingEnabled = new MediaCleanupJob(
+                mediaUploadAttemptRepository,
+                mediaAssetRepository,
+                mediaAssetService,
+                clock,
+                true
+        );
+
+        // Asset PENDING com 25h (deve ser removido)
+        MediaAsset stalePendingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), stalePendingAsset.getId()
+        );
+
+        // Asset PENDING com 23h (deve ser mantido)
+        MediaAsset freshPendingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(23))), freshPendingAsset.getId()
+        );
+
+        // Asset CONFIRMED com 30 dias (deve ser mantido)
+        MediaAsset confirmedAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET status = 'CONFIRMED', created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofDays(30))), confirmedAsset.getId()
+        );
+
+        // Executa dentro de uma transação para que os pós-commit do Spring disparem
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> jobWithPendingEnabled.cleanup());
+
+        assertThat(mediaAssetRepository.findById(stalePendingAsset.getId())).isEmpty();
+        assertThat(mediaAssetRepository.findById(freshPendingAsset.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(confirmedAsset.getId())).isPresent();
+
+        verify(fileStorageService, times(1)).remove(stalePendingAsset.getStorageKey());
+        verify(fileStorageService, never()).remove(freshPendingAsset.getStorageKey());
+        verify(fileStorageService, never()).remove(confirmedAsset.getStorageKey());
+    }
+}

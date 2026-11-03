@@ -1,11 +1,15 @@
 package com.chronicles.repository;
 
 import com.chronicles.domain.MediaAsset;
+import com.chronicles.domain.MediaAssetStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -22,4 +26,17 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
 
     @Query(value = "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext(:key))) AS locked", nativeQuery = true)
     int lockScope(@Param("key") String key);
+
+    @Query("SELECT m.storageKey FROM MediaAsset m WHERE m.campaignId = :campaignId")
+    List<String> findStorageKeysByCampaignId(@Param("campaignId") UUID campaignId);
+
+    @Modifying
+    long deleteByCampaignId(@Param("campaignId") UUID campaignId);
+
+    List<MediaAsset> findByStatusAndCreatedAtBefore(MediaAssetStatus status, Instant cutoff);
+
+    List<MediaAsset> findByCreatedAtBefore(Instant cutoff);
+
+    @Query("SELECT m.storageKey FROM MediaAsset m")
+    List<String> findAllStorageKeys();
 }

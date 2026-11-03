@@ -49,6 +49,9 @@ media:
   quota:
     personal-bytes: ${MEDIA_QUOTA_PERSONAL_BYTES:31457280}
     campaign-bytes: ${MEDIA_QUOTA_CAMPAIGN_BYTES:104857600}
+  cleanup:
+    pending-enabled: ${MEDIA_CLEANUP_PENDING_ENABLED:false}
+    unreferenced-enabled: ${MEDIA_CLEANUP_UNREFERENCED_ENABLED:false}
 
 
 
