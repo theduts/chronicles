@@ -375,4 +375,26 @@ class ImageProcessingServiceTest {
                 .isInstanceOf(ImageRejectedException.class)
                 .hasMessageContaining("Formato não suportado. Envie uma imagem PNG, JPEG ou WebP.");
     }
+
+    @Test
+    @DisplayName("applyExifOrientation correctly maps pixels on canvas for orientations 5 and 7 without creating empty/blank images")
+    void applyExifOrientation_orientations5and7_drawOnCanvas() {
+        BufferedImage src = new BufferedImage(10, 20, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = src.createGraphics();
+        g.setColor(Color.RED);
+        g.fillRect(0, 0, 10, 20);
+        g.dispose();
+
+        BufferedImage o5 = service.applyExifOrientation(src, 5);
+        assertThat(o5.getWidth()).isEqualTo(20);
+        assertThat(o5.getHeight()).isEqualTo(10);
+        assertThat(o5.getRGB(0, 0) & 0x00FFFFFF).isEqualTo(0x00FF0000);
+        assertThat(o5.getRGB(19, 9) & 0x00FFFFFF).isEqualTo(0x00FF0000);
+
+        BufferedImage o7 = service.applyExifOrientation(src, 7);
+        assertThat(o7.getWidth()).isEqualTo(20);
+        assertThat(o7.getHeight()).isEqualTo(10);
+        assertThat(o7.getRGB(0, 0) & 0x00FFFFFF).isEqualTo(0x00FF0000);
+        assertThat(o7.getRGB(19, 9) & 0x00FFFFFF).isEqualTo(0x00FF0000);
+    }
 }

@@ -335,7 +335,7 @@ public class ImageProcessingService {
         }
     }
 
-    private BufferedImage applyExifOrientation(BufferedImage source, int orientation) {
+    BufferedImage applyExifOrientation(BufferedImage source, int orientation) {
         if (orientation <= 1 || orientation > 8) {
             return source;
         }
@@ -361,19 +361,18 @@ public class ImageProcessingService {
                 at.translate(0, h);
                 at.scale(1, -1);
             }
-            case 5 -> { // Transpose (flip horizontal & rotate 270 CW)
-                at.translate(0, 0);
+            case 5 -> { // Transpose: (x,y) -> (y,x)
                 at.rotate(Math.PI / 2);
-                at.scale(-1, 1);
+                at.scale(1, -1);
             }
             case 6 -> { // Rotate 90 CW
                 at.translate(newW, 0);
                 at.rotate(Math.PI / 2);
             }
-            case 7 -> { // Transverse (flip horizontal & rotate 90 CW)
+            case 7 -> { // Transverse: (x,y) -> (newW-y, newH-x)
                 at.translate(newW, newH);
                 at.rotate(Math.PI / 2);
-                at.scale(1, -1);
+                at.scale(-1, 1);
             }
             case 8 -> { // Rotate 270 CW (90 CCW)
                 at.translate(0, newH);
