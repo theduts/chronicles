@@ -583,7 +583,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   // Helper for generic file upload (MinIO with base64 fallback)
   const handleGenericFileUpload = async (file: File, onUrl: (url: string) => void) => {
     try {
-      const res = await uploadImage(file);
+      const res = await uploadImage(file, campaignId);
       if (res && res.url) {
         onUrl(res.url);
         toast.success('Imagem enviada com sucesso!');

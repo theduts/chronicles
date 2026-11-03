@@ -4,6 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
+import { uploadImage } from '../services/api/upload';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
 import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw, Mail, UserMinus, Loader2 } from 'lucide-react';
 import { Campaign } from '../types';
@@ -111,8 +112,19 @@ export default function CampaignsView({
   const [newCampLore, setNewCampLore] = useState('');
   const [newCampIlustracaoType, setNewCampIlustracaoType] = useState<'link' | 'upload'>('link');
   const [newCampIlustracaoLink, setNewCampIlustracaoLink] = useState('');
-  const [newCampIlustracaoBase64, setNewCampIlustracaoBase64] = useState('');
+  const [newCampIlustracaoFile, setNewCampIlustracaoFile] = useState<File | null>(null);
+  const [newCampIlustracaoPreview, setNewCampIlustracaoPreview] = useState('');
+  const [isUploadingIllustration, setIsUploadingIllustration] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Limpa o object URL do preview quando ele muda ou no desmonte
+  useEffect(() => {
+    return () => {
+      if (newCampIlustracaoPreview) {
+        URL.revokeObjectURL(newCampIlustracaoPreview);
+      }
+    };
+  }, [newCampIlustracaoPreview]);
 
   // Form states for editing
   const [editCampName, setEditCampName] = useState('');
@@ -127,15 +139,19 @@ export default function CampaignsView({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
     const file = e.target.files?.[0];
     if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (isEdit) {
+      if (isEdit) {
+        const reader = new FileReader();
+        reader.onloadend = () => {
           setEditCampIlustracaoBase64(reader.result as string);
-        } else {
-          setNewCampIlustracaoBase64(reader.result as string);
+        };
+        reader.readAsDataURL(file);
+      } else {
+        if (newCampIlustracaoPreview) {
+          URL.revokeObjectURL(newCampIlustracaoPreview);
         }
-      };
-      reader.readAsDataURL(file);
+        setNewCampIlustracaoFile(file);
+        setNewCampIlustracaoPreview(URL.createObjectURL(file));
+      }
     }
   };
 
@@ -349,11 +365,11 @@ export default function CampaignsView({
   const handleCreateCampaign = (e: React.FormEvent) => {
     e.preventDefault();
     // Duplo clique ou Enter + clique: o modal fica aberto durante a requisição, então a segunda chamada é ignorada.
-    if (createCampaignMutation.isPending || !newCampName.trim()) return;
+    if (createCampaignMutation.isPending || isUploadingIllustration || !newCampName.trim()) return;
 
     const ilustracao = newCampIlustracaoType === 'upload' 
-      ? newCampIlustracaoBase64 
-      : (newCampIlustracaoLink.trim());
+      ? undefined 
+      : (newCampIlustracaoLink.trim() || undefined);
 
     const payload = {
       name: newCampName.trim(),
@@ -364,18 +380,51 @@ export default function CampaignsView({
     };
 
     createCampaignMutation.mutate(payload, {
-      onSuccess: (createdCamp) => {
+      onSuccess: async (createdCamp) => {
         if (createdCamp?.id) {
           setCampaigns(prev => [...prev, createdCamp]);
           setActiveCampaignId(createdCamp.id);
         }
+
+        if (newCampIlustracaoType === 'upload' && newCampIlustracaoFile && createdCamp?.id) {
+          setIsUploadingIllustration(true);
+          try {
+            const uploadRes = await uploadImage(newCampIlustracaoFile, createdCamp.id);
+            if (uploadRes?.url) {
+              const updatePayload = {
+                name: createdCamp.name || newCampName.trim(),
+                subtitulo: createdCamp.subtitulo || newCampSubtitle.trim(),
+                universo: createdCamp.universo || newCampUniverse,
+                lore: createdCamp.lore || newCampLore.trim(),
+                ilustracao: uploadRes.url,
+              };
+              const updateResponse = await api.put<Campaign>(`/campaigns/${createdCamp.id}`, updatePayload);
+              const updatedCamp = updateResponse.data;
+              queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+              setCampaigns(prev => prev.map(c => c.id === updatedCamp.id ? updatedCamp : c));
+            }
+          } catch (error) {
+            showApiErrorToast(error);
+            toast.error("Campanha criada, mas a ilustração não foi enviada. Tente enviar de novo pela edição.");
+          } finally {
+            setIsUploadingIllustration(false);
+          }
+        }
+
         // Reset fields (só no sucesso, para não perder o que foi digitado se o servidor recusar)
+        if (newCampIlustracaoPreview) {
+          URL.revokeObjectURL(newCampIlustracaoPreview);
+        }
         setNewCampName('');
         setNewCampSubtitle('');
         setNewCampUniverse('Medieval');
         setNewCampLore('');
         setNewCampIlustracaoLink('');
-        setNewCampIlustracaoBase64('');
+        setNewCampIlustracaoFile(null);
+        setNewCampIlustracaoPreview('');
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
         setShowCreateModal(false);
       }
     });
@@ -657,8 +706,8 @@ export default function CampaignsView({
           <div className="flex justify-end w-full">
             <SaveButton
               type="submit"
-              disabled={createCampaignMutation.isPending}
-              label="Criar Campanha"
+              disabled={createCampaignMutation.isPending || isUploadingIllustration}
+              label={isUploadingIllustration ? "Enviando Imagem..." : "Criar Campanha"}
               variant="primary-ghost"
             />
           </div>
@@ -780,10 +829,10 @@ export default function CampaignsView({
                   onChange={(e) => handleFileChange(e, false)}
                   className="`${editCampName.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} hidden`"
                 />
-                {newCampIlustracaoBase64 ? (
+                {newCampIlustracaoPreview ? (
                   <div className="flex items-center gap-2">
                     <ImageWithFallback
-                      src={newCampIlustracaoBase64}
+                      src={newCampIlustracaoPreview}
                       alt="Preview"
                       className="w-10 h-10 object-cover border border-outline-variant"
                     />
