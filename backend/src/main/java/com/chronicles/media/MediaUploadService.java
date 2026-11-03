@@ -26,8 +26,12 @@ public class MediaUploadService {
     private final FileStorageService fileStorageService;
     private final MediaUrlBuilder mediaUrlBuilder;
     private final CampaignRepository campaignRepository;
+    private final RemoteImageFetcher remoteImageFetcher;
+    private final MediaUploadRateLimitService mediaUploadRateLimitService;
 
     public UploadImageResponse upload(User user, UUID campaignId, MultipartFile file) {
+        mediaUploadRateLimitService.checkAndRecord(user.getId());
+
         UUID resolvedCampaignId = resolveCampaignScope(user, campaignId);
         mediaAssetService.assertQuotaHasRoom(user.getId(), resolvedCampaignId);
 
@@ -45,8 +49,22 @@ public class MediaUploadService {
             throw new ImageRejectedException("Não foi possível ler a imagem.");
         }
 
-        ProcessedImage processed = imageProcessingService.process(inputBytes);
-        MediaAsset asset = mediaAssetService.reserve(user.getId(), resolvedCampaignId, processed);
+        return store(user, resolvedCampaignId, inputBytes);
+    }
+
+    public UploadImageResponse importFromUrl(User user, String url, UUID campaignId) {
+        mediaUploadRateLimitService.checkAndRecord(user.getId());
+
+        UUID resolvedCampaignId = resolveCampaignScope(user, campaignId);
+        mediaAssetService.assertQuotaHasRoom(user.getId(), resolvedCampaignId);
+
+        byte[] inputBytes = remoteImageFetcher.fetch(url);
+        return store(user, resolvedCampaignId, inputBytes);
+    }
+
+    private UploadImageResponse store(User user, UUID campaignId, byte[] bytes) {
+        ProcessedImage processed = imageProcessingService.process(bytes);
+        MediaAsset asset = mediaAssetService.reserve(user.getId(), campaignId, processed);
 
         try {
             fileStorageService.put(asset.getStorageKey(), processed.bytes(), processed.contentType());

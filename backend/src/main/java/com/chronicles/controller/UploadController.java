@@ -1,11 +1,13 @@
 package com.chronicles.controller;
 
 import com.chronicles.domain.User;
+import com.chronicles.dto.upload.ImportImageFromUrlRequest;
 import com.chronicles.dto.upload.UploadImageResponse;
 import com.chronicles.media.MediaAssetService;
 import com.chronicles.media.MediaUploadService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -32,6 +34,15 @@ public class UploadController {
             @RequestParam(value = "campaignId", required = false) UUID campaignId,
             @AuthenticationPrincipal User user) {
         UploadImageResponse response = mediaUploadService.upload(user, campaignId, file);
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PostMapping(value = "/images/from-url", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @Operation(summary = "Importar imagem por URL", description = "Importa uma imagem pública de até 5MB a partir de uma URL informada.")
+    public ResponseEntity<UploadImageResponse> importImageFromUrl(
+            @Valid @RequestBody ImportImageFromUrlRequest request,
+            @AuthenticationPrincipal User user) {
+        UploadImageResponse response = mediaUploadService.importFromUrl(user, request.url(), request.campaignId());
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
