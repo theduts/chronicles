@@ -397,4 +397,32 @@ class ImageProcessingServiceTest {
         assertThat(o7.getRGB(0, 0) & 0x00FFFFFF).isEqualTo(0x00FF0000);
         assertThat(o7.getRGB(19, 9) & 0x00FFFFFF).isEqualTo(0x00FF0000);
     }
+
+    @Test
+    @DisplayName("scanPngForAnimation handles chunk length integer overflow without throwing ArrayIndexOutOfBoundsException")
+    void scanPngForAnimation_handlesLengthOverflowGracefully() {
+        byte[] png = new byte[32];
+        System.arraycopy(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, 0, png, 0, 8);
+        png[8] = 0x7F;
+        png[9] = (byte) 0xFF;
+        png[10] = (byte) 0xFF;
+        png[11] = (byte) 0xF0;
+        System.arraycopy("IHDR".getBytes(StandardCharsets.US_ASCII), 0, png, 12, 4);
+
+        assertThatThrownBy(() -> service.process(png))
+                .isInstanceOf(ImageRejectedException.class)
+                .hasMessageContaining("Não foi possível ler a imagem.");
+    }
+
+    @Test
+    @DisplayName("downscale handles extreme aspect ratios (1x4097) clamping to at least 1px")
+    void process_extremeAspectRatio_clampsToAtLeastOnePixel() throws Exception {
+        BufferedImage extreme = new BufferedImage(1, 4097, BufferedImage.TYPE_INT_RGB);
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(extreme, "png", baos);
+
+        ProcessedImage result = service.process(baos.toByteArray());
+        assertThat(result.width()).isEqualTo(1);
+        assertThat(result.height()).isEqualTo(2048);
+    }
 }

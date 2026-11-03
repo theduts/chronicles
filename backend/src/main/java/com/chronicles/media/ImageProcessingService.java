@@ -95,12 +95,26 @@ public class ImageProcessingService {
 
         // APNG check (scan chunks before IDAT for acTL)
         if (isPng) {
-            scanPngForAnimation(input);
+            try {
+                scanPngForAnimation(input);
+            } catch (ImageRejectedException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                log.warn("Falha ao analisar chunks PNG", e);
+                throw new ImageRejectedException("Não foi possível ler a imagem.");
+            }
         }
 
         // WebP animation check
         if (isWebp) {
-            scanWebpForAnimation(input);
+            try {
+                scanWebpForAnimation(input);
+            } catch (ImageRejectedException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                log.warn("Falha ao analisar chunks WebP", e);
+                throw new ImageRejectedException("Não foi possível ler a imagem.");
+            }
         }
 
         // Acquire semaphore slot for decoding
@@ -150,9 +164,15 @@ public class ImageProcessingService {
 
             // EXIF Orientation check for JPEG
             if (isJpeg) {
-                int orientation = readJpegExifOrientation(input);
-                if (orientation > 1) {
-                    sourceImage = applyExifOrientation(sourceImage, orientation);
+                try {
+                    int orientation = readJpegExifOrientation(input);
+                    if (orientation > 1) {
+                        sourceImage = applyExifOrientation(sourceImage, orientation);
+                    }
+                } catch (ImageRejectedException e) {
+                    throw e;
+                } catch (RuntimeException e) {
+                    log.warn("Falha ao ler orientação EXIF", e);
                 }
             }
 
@@ -164,8 +184,8 @@ public class ImageProcessingService {
             int targetH = origH;
             if (maxDim > MAX_DIMENSION) {
                 double scale = (double) MAX_DIMENSION / maxDim;
-                targetW = (int) Math.round(origW * scale);
-                targetH = (int) Math.round(origH * scale);
+                targetW = Math.max(1, (int) Math.round(origW * scale));
+                targetH = Math.max(1, (int) Math.round(origH * scale));
             }
 
             boolean hasAlpha = sourceImage.getColorModel().hasAlpha();
@@ -220,7 +240,11 @@ public class ImageProcessingService {
             if (length < 0) {
                 break;
             }
-            offset += 12 + length; // 4 len + 4 type + length + 4 crc
+            long next = (long) offset + 12 + (length & 0xFFFFFFFFL);
+            if (next > input.length || next < 0) {
+                break;
+            }
+            offset = (int) next;
         }
     }
 
@@ -264,6 +288,9 @@ public class ImageProcessingService {
                 break;
             }
             int length = ((data[idx + 2] & 0xFF) << 8) | (data[idx + 3] & 0xFF);
+            if (length < 2) {
+                break;
+            }
             if (marker == 0xE1) { // APP1
                 if (idx + 4 + 6 <= data.length) {
                     if (data[idx + 4] == 'E' && data[idx + 5] == 'x' && data[idx + 6] == 'i'
@@ -274,7 +301,11 @@ public class ImageProcessingService {
                     }
                 }
             }
-            idx += 2 + length;
+            long nextIdx = (long) idx + 2 + length;
+            if (nextIdx > data.length || nextIdx < 0) {
+                break;
+            }
+            idx = (int) nextIdx;
         }
         return 1;
     }
@@ -298,17 +329,19 @@ public class ImageProcessingService {
         }
 
         int ifd0Offset = read4(data, tiffOffset + 4, littleEndian);
-        int dirOffset = tiffOffset + ifd0Offset;
-        if (dirOffset + 2 > end || dirOffset + 2 > data.length) {
+        long dirOffsetLong = (long) tiffOffset + ifd0Offset;
+        if (ifd0Offset < 0 || dirOffsetLong < 0 || dirOffsetLong + 2 > end || dirOffsetLong + 2 > data.length) {
             return 1;
         }
+        int dirOffset = (int) dirOffsetLong;
 
         int numEntries = read2(data, dirOffset, littleEndian);
         for (int i = 0; i < numEntries; i++) {
-            int entryOffset = dirOffset + 2 + (i * 12);
-            if (entryOffset + 12 > end || entryOffset + 12 > data.length) {
+            long entryOffsetLong = (long) dirOffset + 2 + ((long) i * 12);
+            if (entryOffsetLong + 12 > end || entryOffsetLong + 12 > data.length || entryOffsetLong < 0) {
                 break;
             }
+            int entryOffset = (int) entryOffsetLong;
             int tag = read2(data, entryOffset, littleEndian);
             if (tag == 0x0112) {
                 return read2(data, entryOffset + 8, littleEndian);
