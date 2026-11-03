@@ -86,7 +86,7 @@ class MediaReconciliationJobTest {
     }
 
     @Test
-    @DisplayName("Objetos no bucket sem registro no banco: >24h é removido, <24h é mantido, fora do padrão regex é ignorado")
+    @DisplayName("Objetos no bucket sem registro no banco: mantido com flag false (default); com flag true e sem referência >24h é removido")
     void reconcile_orphanedObjectsInBucket_checksGraceAndRegexPattern() {
         Instant now = clock.instant();
         String staleOrphanKey = UUID.randomUUID() + ".png";
@@ -101,7 +101,19 @@ class MediaReconciliationJobTest {
 
         when(fileStorageService.list()).thenReturn(List.of(staleOrphan, freshOrphan, nonStandard1, nonStandard2));
 
+        // 1. Com flag false (default): nada é removido
         defaultJob.reconcile();
+        verify(fileStorageService, never()).remove(anyString());
+
+        // 2. Com flag true e checker mockado retornando false: apenas o staleOrphan é removido
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(anyString())).thenReturn(false);
+
+        MediaReconciliationJob jobWithOrphanEnabled = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, false, true
+        );
+        jobWithOrphanEnabled.reconcile();
 
         verify(fileStorageService, times(1)).remove(staleOrphanKey);
         verify(fileStorageService, never()).remove(freshOrphanKey);
@@ -189,7 +201,14 @@ class MediaReconciliationJobTest {
         when(fileStorageService.list()).thenReturn(List.of(failingOrphan, succeedingOrphan));
         doThrow(new RuntimeException("S3 network glitch")).when(fileStorageService).remove(failingKey);
 
-        defaultJob.reconcile();
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(anyString())).thenReturn(false);
+
+        MediaReconciliationJob jobWithOrphanEnabled = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, false, true
+        );
+        jobWithOrphanEnabled.reconcile();
 
         verify(fileStorageService, times(1)).remove(failingKey);
         verify(fileStorageService, times(1)).remove(succeedingKey);

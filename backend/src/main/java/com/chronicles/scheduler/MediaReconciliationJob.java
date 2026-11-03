@@ -8,6 +8,7 @@ import com.chronicles.repository.MediaAssetRepository;
 import com.chronicles.service.FileStorageService;
 import com.chronicles.service.StoredObject;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -34,14 +35,17 @@ public class MediaReconciliationJob {
     private final MediaReferenceChecker mediaReferenceChecker;
     private final Clock clock;
     private final boolean unreferencedEnabled;
+    private final boolean orphanObjectsEnabled;
 
+    @Autowired
     public MediaReconciliationJob(
             FileStorageService fileStorageService,
             MediaAssetRepository mediaAssetRepository,
             MediaAssetService mediaAssetService,
             MediaReferenceChecker mediaReferenceChecker,
             Clock clock,
-            @Value("${media.cleanup.unreferenced-enabled:false}") boolean unreferencedEnabled
+            @Value("${media.cleanup.unreferenced-enabled:false}") boolean unreferencedEnabled,
+            @Value("${media.cleanup.orphan-objects-enabled:false}") boolean orphanObjectsEnabled
     ) {
         this.fileStorageService = fileStorageService;
         this.mediaAssetRepository = mediaAssetRepository;
@@ -49,6 +53,18 @@ public class MediaReconciliationJob {
         this.mediaReferenceChecker = mediaReferenceChecker;
         this.clock = clock;
         this.unreferencedEnabled = unreferencedEnabled;
+        this.orphanObjectsEnabled = orphanObjectsEnabled;
+    }
+
+    public MediaReconciliationJob(
+            FileStorageService fileStorageService,
+            MediaAssetRepository mediaAssetRepository,
+            MediaAssetService mediaAssetService,
+            MediaReferenceChecker mediaReferenceChecker,
+            Clock clock,
+            boolean unreferencedEnabled
+    ) {
+        this(fileStorageService, mediaAssetRepository, mediaAssetService, mediaReferenceChecker, clock, unreferencedEnabled, false);
     }
 
     @Scheduled(cron = "0 30 3 * * SUN")
@@ -63,19 +79,23 @@ public class MediaReconciliationJob {
         long ignoredNonStandard = 0;
         long orphanedObjectsRemoved = 0;
 
-        for (StoredObject obj : objects) {
-            if (!STORAGE_KEY_PATTERN.matcher(obj.key()).matches()) {
-                ignoredNonStandard++;
-                continue;
-            }
+        if (orphanObjectsEnabled) {
+            for (StoredObject obj : objects) {
+                if (!STORAGE_KEY_PATTERN.matcher(obj.key()).matches()) {
+                    ignoredNonStandard++;
+                    continue;
+                }
 
-            if (!knownKeySet.contains(obj.key())) {
-                if (obj.lastModified() != null && obj.lastModified().isBefore(cutoff)) {
-                    try {
-                        fileStorageService.remove(obj.key());
-                        orphanedObjectsRemoved++;
-                    } catch (Exception e) {
-                        log.warn("Falha ao remover objeto órfão {} do armazenamento; prosseguindo reconciliação", obj.key(), e);
+                if (!knownKeySet.contains(obj.key())) {
+                    if (obj.lastModified() != null && obj.lastModified().isBefore(cutoff)) {
+                        if (!mediaReferenceChecker.isReferenced(obj.key())) {
+                            try {
+                                fileStorageService.remove(obj.key());
+                                orphanedObjectsRemoved++;
+                            } catch (Exception e) {
+                                log.warn("Falha ao remover objeto órfão {} do armazenamento; prosseguindo reconciliação", obj.key(), e);
+                            }
+                        }
                     }
                 }
             }
@@ -88,6 +108,22 @@ public class MediaReconciliationJob {
         List<MediaAsset> oldAssets = mediaAssetRepository.findByCreatedAtBefore(cutoff);
         long staleRowsWithoutFileRemoved = 0;
         long unreferencedConfirmedRemoved = 0;
+
+        // Safeguard: abort if storage returned empty but database has multiple assets,
+        // or if an excessive percentage (>50% with >5 assets) would be deleted.
+        if (objects.isEmpty() && allKeys.size() > 5) {
+            log.error("Listagem de objetos no storage retornou vazio mas existem {} assets no banco. Abortando remoção por segurança.", allKeys.size());
+            return;
+        }
+
+        long missingCount = oldAssets.stream()
+                .filter(asset -> !objectKeySet.contains(asset.getStorageKey()))
+                .count();
+
+        if (oldAssets.size() > 5 && missingCount > (oldAssets.size() * 0.5)) {
+            log.error("Mais de 50% dos assets antigos ({}/{}) estão ausentes no storage. Possível falha de listagem. Abortando remoção por segurança.", missingCount, oldAssets.size());
+            return;
+        }
 
         for (MediaAsset asset : oldAssets) {
             boolean objectPresent = objectKeySet.contains(asset.getStorageKey());

@@ -52,6 +52,7 @@ media:
   cleanup:
     pending-enabled: ${MEDIA_CLEANUP_PENDING_ENABLED:false}
     unreferenced-enabled: ${MEDIA_CLEANUP_UNREFERENCED_ENABLED:false}
+    orphan-objects-enabled: ${MEDIA_CLEANUP_ORPHAN_OBJECTS_ENABLED:false}
 
 
 
