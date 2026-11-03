@@ -134,17 +134,18 @@ export default function CampaignsView({
   const [editCampIlustracaoType, setEditCampIlustracaoType] = useState<'link' | 'upload'>('link');
   const [editCampIlustracaoLink, setEditCampIlustracaoLink] = useState('');
   const [editCampIlustracaoBase64, setEditCampIlustracaoBase64] = useState('');
+  const [editCampIlustracaoFile, setEditCampIlustracaoFile] = useState<File | null>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
     const file = e.target.files?.[0];
     if (file) {
       if (isEdit) {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          setEditCampIlustracaoBase64(reader.result as string);
-        };
-        reader.readAsDataURL(file);
+        if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
+          URL.revokeObjectURL(editCampIlustracaoBase64);
+        }
+        setEditCampIlustracaoFile(file);
+        setEditCampIlustracaoBase64(URL.createObjectURL(file));
       } else {
         if (newCampIlustracaoPreview) {
           URL.revokeObjectURL(newCampIlustracaoPreview);
@@ -405,7 +406,6 @@ export default function CampaignsView({
             }
           } catch (error) {
             showApiErrorToast(error);
-            toast.error("Campanha criada, mas a ilustração não foi enviada. Tente enviar de novo pela edição.");
           } finally {
             setIsUploadingIllustration(false);
           }
@@ -436,24 +436,46 @@ export default function CampaignsView({
     setEditCampSubtitle(camp.subtitulo || '');
     setEditCampUniverse(camp.universo || 'Medieval');
     setEditCampLore(camp.lore || '');
-    if (camp.ilustracao?.startsWith('data:image')) {
-      setEditCampIlustracaoType('upload');
-      setEditCampIlustracaoBase64(camp.ilustracao);
-      setEditCampIlustracaoLink('');
+    setEditCampIlustracaoFile(null);
+    if (camp.ilustracao) {
+      if (camp.ilustracao.startsWith('http') || camp.ilustracao.startsWith('/')) {
+        setEditCampIlustracaoType('link');
+        setEditCampIlustracaoLink(camp.ilustracao);
+        setEditCampIlustracaoBase64('');
+      } else {
+        setEditCampIlustracaoType('upload');
+        setEditCampIlustracaoLink('');
+        setEditCampIlustracaoBase64(camp.ilustracao);
+      }
     } else {
       setEditCampIlustracaoType('link');
-      setEditCampIlustracaoLink(camp.ilustracao || '');
+      setEditCampIlustracaoLink('');
       setEditCampIlustracaoBase64('');
     }
   };
 
-  const handleSaveCampaign = (e: React.FormEvent) => {
+  const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (updateCampaignMutation.isPending || !selectedCampaign || !editCampName.trim()) return;
+    if (updateCampaignMutation.isPending || isUploadingIllustration || !selectedCampaign || !editCampName.trim()) return;
 
-    const ilustracao = editCampIlustracaoType === 'upload'
-      ? editCampIlustracaoBase64
-      : (editCampIlustracaoLink.trim());
+    let ilustracao = selectedCampaign.ilustracao;
+
+    if (editCampIlustracaoType === 'link') {
+      ilustracao = editCampIlustracaoLink.trim();
+    } else if (editCampIlustracaoFile) {
+      try {
+        setIsUploadingIllustration(true);
+        const res = await uploadImage(editCampIlustracaoFile, selectedCampaign.id);
+        ilustracao = res.url;
+      } catch (err) {
+        showApiErrorToast(err);
+        return;
+      } finally {
+        setIsUploadingIllustration(false);
+      }
+    } else if (editCampIlustracaoBase64 && !editCampIlustracaoBase64.startsWith('blob:')) {
+      ilustracao = editCampIlustracaoBase64;
+    }
 
     const payload = {
       name: editCampName.trim(),
@@ -866,7 +888,7 @@ export default function CampaignsView({
               />
               <SaveButton
                 type="submit"
-                disabled={updateCampaignMutation.isPending}
+                disabled={updateCampaignMutation.isPending || isUploadingIllustration}
                 label="Salvar"
                 variant="primary-ghost"
               />
