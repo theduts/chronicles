@@ -75,7 +75,11 @@ class OutboundPolicyTest {
                 "http://2130706433/x",
                 "http://127.1/x",
                 "http://0/x",
-                "http://2852039166/x"
+                "http://2852039166/x",
+                "http://0177.0.0.1/x",
+                "http://1.2.3.4.5/x",
+                "http://127.0.0.1./x",
+                "http://1..2/x"
         };
 
         for (String lit : literals) {

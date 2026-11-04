@@ -8,8 +8,13 @@ import org.springframework.stereotype.Component;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.Proxy;
+import java.net.Socket;
+import java.net.SocketAddress;
 import java.time.Duration;
+import javax.net.SocketFactory;
 
 @Slf4j
 @Component
@@ -30,6 +35,7 @@ public class RemoteImageFetcher {
         this.policy = policy;
         this.client = new OkHttpClient.Builder()
                 .dns(policy::resolvePublicOnly)
+                .socketFactory(new GuardedSocketFactory(SocketFactory.getDefault(), policy))
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .cookieJar(CookieJar.NO_COOKIES)
@@ -159,5 +165,64 @@ public class RemoteImageFetcher {
             sanitized = sanitized.substring(0, 100);
         }
         log.info("Importação de imagem: host={}", sanitized);
+    }
+
+    static class GuardedSocketFactory extends SocketFactory {
+        private final SocketFactory delegate;
+        private final OutboundPolicy policy;
+
+        GuardedSocketFactory(SocketFactory delegate, OutboundPolicy policy) {
+            this.delegate = delegate;
+            this.policy = policy;
+        }
+
+        @Override
+        public Socket createSocket() throws IOException {
+            return new Socket() {
+                @Override
+                public void connect(SocketAddress endpoint, int timeout) throws IOException {
+                    if (endpoint instanceof InetSocketAddress isa) {
+                        if (!policy.isAllowedAddress(isa.getAddress())) {
+                            throw new IOException("Address rejected by OutboundPolicy socket guard: " + isa.getAddress());
+                        }
+                    }
+                    super.connect(endpoint, timeout);
+                }
+            };
+        }
+
+        @Override
+        public Socket createSocket(String host, int port) throws IOException {
+            InetAddress addr = InetAddress.getByName(host);
+            if (!policy.isAllowedAddress(addr)) {
+                throw new IOException("Address rejected by OutboundPolicy socket guard: " + addr);
+            }
+            return delegate.createSocket(host, port);
+        }
+
+        @Override
+        public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
+            InetAddress addr = InetAddress.getByName(host);
+            if (!policy.isAllowedAddress(addr)) {
+                throw new IOException("Address rejected by OutboundPolicy socket guard: " + addr);
+            }
+            return delegate.createSocket(host, port, localHost, localPort);
+        }
+
+        @Override
+        public Socket createSocket(InetAddress host, int port) throws IOException {
+            if (!policy.isAllowedAddress(host)) {
+                throw new IOException("Address rejected by OutboundPolicy socket guard: " + host);
+            }
+            return delegate.createSocket(host, port);
+        }
+
+        @Override
+        public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
+            if (!policy.isAllowedAddress(address)) {
+                throw new IOException("Address rejected by OutboundPolicy socket guard: " + address);
+            }
+            return delegate.createSocket(address, port, localAddress, localPort);
+        }
     }
 }
