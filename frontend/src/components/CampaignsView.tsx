@@ -135,6 +135,7 @@ export default function CampaignsView({
   const [editCampIlustracaoLink, setEditCampIlustracaoLink] = useState('');
   const [editCampIlustracaoBase64, setEditCampIlustracaoBase64] = useState('');
   const [editCampIlustracaoFile, setEditCampIlustracaoFile] = useState<File | null>(null);
+  const [uploadedIlustracaoUrl, setUploadedIlustracaoUrl] = useState<string | null>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
 
   // Limpa o object URL da edição quando ele muda ou no desmonte (WR-02)
@@ -152,6 +153,7 @@ export default function CampaignsView({
     }
     setEditCampIlustracaoFile(null);
     setEditCampIlustracaoBase64('');
+    setUploadedIlustracaoUrl(null);
     if (editFileInputRef.current) {
       editFileInputRef.current.value = '';
     }
@@ -166,6 +168,7 @@ export default function CampaignsView({
           URL.revokeObjectURL(editCampIlustracaoBase64);
         }
         setEditCampIlustracaoFile(file);
+        setUploadedIlustracaoUrl(null);
         setEditCampIlustracaoBase64(URL.createObjectURL(file));
       } else {
         if (newCampIlustracaoPreview) {
@@ -424,10 +427,12 @@ export default function CampaignsView({
               const updatedCamp = updateResponse.data;
               queryClient.invalidateQueries({ queryKey: ['campaigns'] });
               setCampaigns(prev => prev.map(c => c.id === updatedCamp.id ? updatedCamp : c));
+            } else {
+              toast.error('Campanha criada, mas o servidor não retornou a URL da ilustração.');
             }
-          } catch (error) {
-            toast.error('Campanha criada, mas a ilustração não pôde ser enviada.');
-            showApiErrorToast(error);
+          } catch (error: any) {
+            const serverMsg = error?.response?.data?.message || error?.message || 'Falha ao enviar arquivo';
+            toast.error(`Campanha criada, mas a ilustração não pôde ser enviada: ${serverMsg}`);
           } finally {
             setIsUploadingIllustration(false);
           }
@@ -462,6 +467,7 @@ export default function CampaignsView({
     setEditCampUniverse(camp.universo || 'Medieval');
     setEditCampLore(camp.lore || '');
     setEditCampIlustracaoFile(null);
+    setUploadedIlustracaoUrl(null);
     if (camp.ilustracao) {
       if (camp.ilustracao.startsWith('http') || camp.ilustracao.startsWith('/')) {
         setEditCampIlustracaoType('link');
@@ -487,6 +493,8 @@ export default function CampaignsView({
 
     if (editCampIlustracaoType === 'link') {
       ilustracao = editCampIlustracaoLink.trim();
+    } else if (uploadedIlustracaoUrl) {
+      ilustracao = uploadedIlustracaoUrl;
     } else if (editCampIlustracaoFile) {
       if (selectedCampaign.id.startsWith('camp_')) {
         toast.error('Campanhas locais ainda não sincronizadas não suportam upload de imagens para o servidor. Use um link público.');
@@ -496,8 +504,7 @@ export default function CampaignsView({
         setIsUploadingIllustration(true);
         const res = await uploadImage(editCampIlustracaoFile, selectedCampaign.id);
         ilustracao = res.url;
-        setEditCampIlustracaoFile(null);
-        setEditCampIlustracaoBase64('');
+        setUploadedIlustracaoUrl(res.url);
       } catch (err) {
         showApiErrorToast(err);
         return;
@@ -555,7 +562,7 @@ export default function CampaignsView({
         setActiveCampaignId(remaining.length > 0 ? remaining[0].id : '');
       }
       setCampaignToDelete(null);
-      setSelectedCampaign(null);
+      handleCloseEdit();
     };
 
     if (id && !id.startsWith('camp_')) {
@@ -779,7 +786,7 @@ export default function CampaignsView({
                 value={newCampName}
                 onChange={(e) => setNewCampName(e.target.value)}
                 placeholder="Ex: Tormenta de Cinzas"
-                className="`${newCampName.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none`"
+                className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${newCampName.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
               />
               {newCampName.length >= 50 && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
@@ -800,7 +807,7 @@ export default function CampaignsView({
                 value={newCampSubtitle}
                 onChange={(e) => setNewCampSubtitle(e.target.value)}
                 placeholder="Ex: A Última Aliança Rúnica"
-                className="`${newCampSubtitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none`"
+                className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${newCampSubtitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
               />
               {newCampSubtitle.length >= 50 && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
@@ -858,7 +865,7 @@ export default function CampaignsView({
                   value={newCampIlustracaoLink}
                   onChange={(e) => setNewCampIlustracaoLink(e.target.value)}
                   placeholder="Ex: https://imagens.com/minha-arte.jpg"
-                  className="`${newCampIlustracaoLink.length >= 500 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none`"
+                  className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${newCampIlustracaoLink.length >= 500 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
                 />
               {newCampIlustracaoLink.length >= 500 && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
@@ -880,7 +887,7 @@ export default function CampaignsView({
                   ref={fileInputRef}
                   accept="image/*"
                   onChange={(e) => handleFileChange(e, false)}
-                  className="`${editCampName.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} hidden`"
+                  className="hidden"
                 />
                 {newCampIlustracaoPreview ? (
                   <div className="flex items-center gap-2">
@@ -961,7 +968,7 @@ export default function CampaignsView({
                 disabled={user.role !== 'dm'}
                 value={editCampSubtitle}
                 onChange={(e) => setEditCampSubtitle(e.target.value)}
-                className="`${editCampSubtitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary disabled:opacity-50 rounded-none`"
+                className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary disabled:opacity-50 rounded-none ${editCampSubtitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
               />
               {editCampSubtitle.length >= 50 && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
@@ -1021,7 +1028,7 @@ export default function CampaignsView({
                     value={editCampIlustracaoLink}
                     onChange={(e) => setEditCampIlustracaoLink(e.target.value)}
                     placeholder="Ex: https://imagens.com/minha-arte.jpg"
-                    className="`${editCampIlustracaoLink.length >= 500 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${editCampIlustracaoLink.length >= 500 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
                   />
               {editCampIlustracaoLink.length >= 500 && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
