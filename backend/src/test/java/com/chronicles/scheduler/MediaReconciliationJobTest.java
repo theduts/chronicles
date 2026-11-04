@@ -89,6 +89,13 @@ class MediaReconciliationJobTest {
     @DisplayName("Objetos no bucket sem registro no banco: mantido com flag false (default); com flag true e sem referência >24h é removido")
     void reconcile_orphanedObjectsInBucket_checksGraceAndRegexPattern() {
         Instant now = clock.instant();
+        MediaAsset validAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), validAsset.getId()
+        );
+        StoredObject validObj = new StoredObject(validAsset.getStorageKey(), 100, now.minus(Duration.ofHours(25)));
+
         String staleOrphanKey = UUID.randomUUID() + ".png";
         String freshOrphanKey = UUID.randomUUID() + ".jpg";
         String nonStandardKey1 = "avatar.png";
@@ -99,7 +106,7 @@ class MediaReconciliationJobTest {
         StoredObject nonStandard1 = new StoredObject(nonStandardKey1, 512, now.minus(Duration.ofDays(30)));
         StoredObject nonStandard2 = new StoredObject(nonStandardKey2, 512, now.minus(Duration.ofDays(30)));
 
-        when(fileStorageService.list()).thenReturn(List.of(staleOrphan, freshOrphan, nonStandard1, nonStandard2));
+        when(fileStorageService.list()).thenReturn(List.of(validObj, staleOrphan, freshOrphan, nonStandard1, nonStandard2));
 
         // 1. Com flag false (default): nada é removido
         defaultJob.reconcile();
@@ -126,6 +133,12 @@ class MediaReconciliationJobTest {
     void reconcile_staleRowsWithoutFile_checksGracePeriod() {
         Instant now = clock.instant();
 
+        MediaAsset validOldAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), validOldAsset.getId()
+        );
+
         MediaAsset staleMissingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
         jdbcTemplate.update(
                 "UPDATE media_assets SET created_at = ? WHERE id = ?",
@@ -138,13 +151,16 @@ class MediaReconciliationJobTest {
                 Timestamp.from(now.minus(Duration.ofHours(1))), freshMissingAsset.getId()
         );
 
-        // O bucket contém outros objetos ativos, mas não contém nenhum desses objetos do teste
-        when(fileStorageService.list()).thenReturn(List.of(new StoredObject("unrelated_existing.png", 100, now)));
+        // O bucket contém o objeto do asset válido, mas não contém os outros assets
+        when(fileStorageService.list()).thenReturn(List.of(
+                new StoredObject(validOldAsset.getStorageKey(), 100, now.minus(Duration.ofHours(25)))
+        ));
 
         defaultJob.reconcile();
 
         assertThat(mediaAssetRepository.findById(staleMissingAsset.getId())).isEmpty();
         assertThat(mediaAssetRepository.findById(freshMissingAsset.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(validOldAsset.getId())).isPresent();
     }
 
     @Test
@@ -241,13 +257,20 @@ class MediaReconciliationJobTest {
     @DisplayName("Exceção ao remover um objeto órfão não interrompe a reconciliação dos demais")
     void reconcile_removeFailsForOneOrphan_continuesReconciliation() {
         Instant now = clock.instant();
+        MediaAsset validAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), validAsset.getId()
+        );
+        StoredObject validObj = new StoredObject(validAsset.getStorageKey(), 100, now.minus(Duration.ofHours(25)));
+
         String failingKey = UUID.randomUUID() + ".png";
         String succeedingKey = UUID.randomUUID() + ".jpg";
 
         StoredObject failingOrphan = new StoredObject(failingKey, 1024, now.minus(Duration.ofHours(25)));
         StoredObject succeedingOrphan = new StoredObject(succeedingKey, 2048, now.minus(Duration.ofHours(25)));
 
-        when(fileStorageService.list()).thenReturn(List.of(failingOrphan, succeedingOrphan));
+        when(fileStorageService.list()).thenReturn(List.of(validObj, failingOrphan, succeedingOrphan));
         doThrow(new RuntimeException("S3 network glitch")).when(fileStorageService).remove(failingKey);
 
         MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
@@ -261,5 +284,57 @@ class MediaReconciliationJobTest {
 
         verify(fileStorageService, times(1)).remove(failingKey);
         verify(fileStorageService, times(1)).remove(succeedingKey);
+    }
+
+    @Test
+    @DisplayName("Salvaguarda 1b: Se banco de dados não contiver nenhum asset mas storage contiver objetos, aborta e não remove nenhum objeto")
+    void reconcile_safeguard_abortsWhenDbEmptyWithObjectsInStorage() {
+        Instant now = clock.instant();
+        String orphanKey = UUID.randomUUID() + ".png";
+        StoredObject orphan = new StoredObject(orphanKey, 1024, now.minus(Duration.ofHours(25)));
+
+        when(fileStorageService.list()).thenReturn(List.of(orphan));
+
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(anyString())).thenReturn(false);
+
+        MediaReconciliationJob jobWithOrphanEnabled = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, false, true
+        );
+        jobWithOrphanEnabled.reconcile();
+
+        // Safeguard 1b deve abortar antes do loop de órfãos e não chamar remove
+        verify(fileStorageService, never()).remove(anyString());
+    }
+
+    @Test
+    @DisplayName("Salvaguarda 2 para pequenas instalações: Se instalação tiver < 5 assets antigos e 0 deles estiverem no storage, aborta remoção")
+    void reconcile_safeguard_abortsWhenSmallInstallationHasZeroOldAssetsInStorage() {
+        Instant now = clock.instant();
+
+        MediaAsset oldAsset1 = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), oldAsset1.getId()
+        );
+
+        MediaAsset oldAsset2 = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), oldAsset2.getId()
+        );
+
+        // Storage tem objetos não relacionados, mas nenhum dos 2 assets antigos
+        when(fileStorageService.list()).thenReturn(List.of(
+                new StoredObject("unrelated1.png", 100, now.minus(Duration.ofHours(25))),
+                new StoredObject("unrelated2.png", 100, now.minus(Duration.ofHours(25)))
+        ));
+
+        defaultJob.reconcile();
+
+        // Ambos os assets devem ser preservados devido à salvaguarda para pequenas instalações
+        assertThat(mediaAssetRepository.findById(oldAsset1.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(oldAsset2.getId())).isPresent();
     }
 }

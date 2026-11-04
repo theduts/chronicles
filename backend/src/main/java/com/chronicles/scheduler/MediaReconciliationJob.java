@@ -28,7 +28,7 @@ import static com.chronicles.media.MediaAssetService.STORAGE_KEY_PATTERN;
 public class MediaReconciliationJob {
 
     public static final Duration GRACE = Duration.ofHours(24);
-    public static final int MIN_ASSETS_PERCENTAGE_THRESHOLD = 5;
+    public static final int MIN_OLD_ASSETS_FOR_RATIO_CHECK = 5;
     public static final double MAX_MISSING_RATIO = 0.5;
 
     private final FileStorageService fileStorageService;
@@ -77,6 +77,42 @@ public class MediaReconciliationJob {
         List<StoredObject> objects = fileStorageService.list();
         List<String> allKeys = mediaAssetRepository.findAllStorageKeys();
         Set<String> knownKeySet = new HashSet<>(allKeys);
+        Set<String> objectKeySet = objects.stream()
+                .map(StoredObject::key)
+                .collect(Collectors.toSet());
+
+        List<MediaAsset> oldAssets = mediaAssetRepository.findByCreatedAtBefore(cutoff);
+
+        // Safeguard 1: abort if storage returned empty but database has any assets.
+        // Prevents accidental mass deletion if bucket listing is empty due to configuration or network errors.
+        if (objects.isEmpty() && !allKeys.isEmpty()) {
+            log.error("Listagem de objetos no storage retornou vazio mas existem {} assets no banco. Abortando remoção por segurança.", allKeys.size());
+            return;
+        }
+
+        // Safeguard 1b: abort if database returned empty but storage has objects.
+        // Prevents accidental deletion of bucket objects if DB connection/query returns an empty set.
+        if (allKeys.isEmpty() && !objects.isEmpty()) {
+            log.error("Banco de dados não retornou nenhum storage key, mas existem {} objetos no storage. Possível falha de banco ou migração. Abortando remoção por segurança.", objects.size());
+            return;
+        }
+
+        long missingCount = oldAssets.stream()
+                .filter(asset -> !objectKeySet.contains(asset.getStorageKey()))
+                .count();
+
+        // Safeguard 2: for small sets (< 5 old assets), require at least one old asset present in storage if any old assets exist.
+        // If 100% of old assets are missing, abort to protect against pointing to a wrong bucket containing unrelated objects.
+        if (!oldAssets.isEmpty() && oldAssets.size() < MIN_OLD_ASSETS_FOR_RATIO_CHECK && missingCount == oldAssets.size()) {
+            log.error("Nenhum dos {} assets antigos foi encontrado no storage. Possível bucket incorreto ou falha de sincronização. Abortando remoção por segurança.", oldAssets.size());
+            return;
+        }
+
+        // Safeguard 2b: abort if more than 50% of old assets are missing from storage (when at least 5 assets exist).
+        if (oldAssets.size() >= MIN_OLD_ASSETS_FOR_RATIO_CHECK && missingCount > (oldAssets.size() * MAX_MISSING_RATIO)) {
+            log.error("Mais de 50% dos assets antigos ({}/{}) estão ausentes no storage. Possível falha de listagem. Abortando remoção por segurança.", missingCount, oldAssets.size());
+            return;
+        }
 
         long ignoredNonStandard = 0;
         long orphanedObjectsRemoved = 0;
@@ -103,30 +139,8 @@ public class MediaReconciliationJob {
             }
         }
 
-        Set<String> objectKeySet = objects.stream()
-                .map(StoredObject::key)
-                .collect(Collectors.toSet());
-
-        List<MediaAsset> oldAssets = mediaAssetRepository.findByCreatedAtBefore(cutoff);
         long staleRowsWithoutFileRemoved = 0;
         long unreferencedConfirmedRemoved = 0;
-
-        // Safeguard 1: abort if storage returned empty but database has any assets.
-        // Prevents accidental mass deletion if bucket listing is empty due to configuration or network errors.
-        if (objects.isEmpty() && !allKeys.isEmpty()) {
-            log.error("Listagem de objetos no storage retornou vazio mas existem {} assets no banco. Abortando remoção por segurança.", allKeys.size());
-            return;
-        }
-
-        long missingCount = oldAssets.stream()
-                .filter(asset -> !objectKeySet.contains(asset.getStorageKey()))
-                .count();
-
-        // Safeguard 2: abort if more than 50% of old assets are missing from storage (when at least 5 assets exist).
-        if (oldAssets.size() >= MIN_ASSETS_PERCENTAGE_THRESHOLD && missingCount > (oldAssets.size() * MAX_MISSING_RATIO)) {
-            log.error("Mais de 50% dos assets antigos ({}/{}) estão ausentes no storage. Possível falha de listagem. Abortando remoção por segurança.", missingCount, oldAssets.size());
-            return;
-        }
 
         for (MediaAsset asset : oldAssets) {
             boolean objectPresent = objectKeySet.contains(asset.getStorageKey());
