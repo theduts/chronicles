@@ -582,16 +582,19 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [editGeoImage, setEditGeoImage] = useState('');
 
   // Helper for generic file upload
-  const handleGenericFileUpload = async (file: File, onUrl: (url: string) => void) => {
+  const handleGenericFileUpload = async (file: File, onUrl: (url: string) => void): Promise<boolean> => {
     try {
       const res = await uploadImage(file, campaignId);
       if (res && res.url) {
         onUrl(res.url);
         toast.success('Imagem enviada com sucesso!');
+        return true;
       }
+      toast.error('Resposta inesperada do servidor ao enviar a imagem.');
     } catch (error) {
       showApiErrorToast(error);
     }
+    return false;
   };
 
   // Map modal / edit states
@@ -833,18 +836,6 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     setShowDeletePersonaConfirm(false);
   };
 
-  const handlePersonaFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          setEditPersonaImage(reader.result);
-        }
-      };
-      reader.readAsDataURL(file);
-    }
-  };
 
   const saveMaps = (updated: MapItem[]) => {
     setLocalMaps(updated);
@@ -935,18 +926,6 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     setShowDeleteMapConfirm(false);
   };
 
-  const handleMapFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          setEditMapUrl(reader.result);
-        }
-      };
-      reader.readAsDataURL(file);
-    }
-  };
 
   const saveFactions = (updated: FactionItem[]) => {
     setLocalFactions(updated);
@@ -3367,14 +3346,16 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   type="file"
                   accept="image/*"
                   disabled={isUploadingPhoto}
-                  onChange={(e) => {
+                  onChange={async (e) => {
                     const file = e.target.files?.[0];
                     if (file) {
                       setIsUploadingPhoto(true);
-                      handleGenericFileUpload(file, (url) => {
-                        setNewPhotoUrl(url);
+                      try {
+                        await handleGenericFileUpload(file, setNewPhotoUrl);
+                      } finally {
                         setIsUploadingPhoto(false);
-                      });
+                        e.target.value = '';
+                      }
                     }
                   }}
                   className="hidden"
