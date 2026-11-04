@@ -70,6 +70,8 @@ Consulte o [Guia Completo de Execução e Deployment](docs/DEPLOYMENT.md) para i
 - **Banco e Storage Local:** `docker compose -f docker/docker-compose.yml up -d` (Postgres na porta 4321, MinIO na 9000).
 
 #### 1. Backend (Spring Boot 3 / Java 21)
+> **Atenção:** O backend requer as variáveis de ambiente `JWT_SECRET_KEY`, `MINIO_ACCESS_KEY` e `MINIO_SECRET_KEY` configuradas (consulte o arquivo [.env.example](.env.example) para referência de desenvolvimento local).
+
 ```bash
 cd backend
 ./mvnw spring-boot:run   # ou .\mvnw spring-boot:run no Windows

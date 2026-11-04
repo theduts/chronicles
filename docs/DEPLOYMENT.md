@@ -62,18 +62,18 @@ npm run dev
 | `SPRING_DATASOURCE_URL` | Sim | `jdbc:postgresql://localhost:4321/chronicles` | URL JDBC de conexão com o PostgreSQL (em prod, apontar para o Supabase). |
 | `SPRING_DATASOURCE_USERNAME` | Sim | `postgres` | Usuário do banco de dados PostgreSQL. |
 | `SPRING_DATASOURCE_PASSWORD` | Sim | `postgres` | Senha do banco de dados PostgreSQL. |
-| `JWT_SECRET_KEY` | **SIM (CRÍTICA)** | *(Chave pública no repositório)* | **Chave HMAC-SHA de 256+ bits para assinatura dos tokens JWT. Em produção, NUNCA utilize o valor default commitado.** |
+| `JWT_SECRET_KEY` | **SIM (CRÍTICA)** | *Nenhum (obrigatória via .env / env var)* | **Chave HMAC-SHA de 256+ bits para assinatura dos tokens JWT. Em produção, NUNCA utilize valores previsíveis.** |
 | `JWT_EXPIRATION_MS` | Não | `86400000` (24 horas) | Tempo de vida dos tokens de autenticação em milissegundos. |
 | `CORS_ALLOWED_ORIGINS` | Sim | `http://localhost:3000,http://localhost:4000,http://localhost:5173` | Lista separada por vírgulas das URLs autorizadas a consumir a API. |
 | `MINIO_ENDPOINT` | Não | `http://localhost:9000` | Endpoint da API S3 / MinIO para upload de imagens de fichas e avatares. |
-| `MINIO_ACCESS_KEY` | Sim | `minioadmin` | Access Key do MinIO / bucket S3. |
-| `MINIO_SECRET_KEY` | Sim | `minioadmin` | Secret Key do MinIO / bucket S3. |
+| `MINIO_ACCESS_KEY` | Sim | *Nenhum (definir via .env / env var)* | Access Key do MinIO / bucket S3 (ex: `minioadmin` no compose local). |
+| `MINIO_SECRET_KEY` | Sim | *Nenhum (definir via .env / env var)* | Secret Key do MinIO / bucket S3 (ex: `minioadmin` no compose local). |
 | `MINIO_BUCKET_NAME` | Não | `chronicles-media` | Nome do bucket para armazenamento de mídias. |
 | `VITE_API_URL` | Sim (no build) | `http://localhost:8080` | URL base do backend. **Bakeada no build do frontend** pelo Vite. |
 
 ### 3.1. Configuração de Armazenamento e Imagens (S3 / Supabase / MinIO)
 
-Para a arquitetura de armazenamento, provisionamento do bucket no Supabase Storage e detalhes do pipeline de imagens, consulte o guia completo em [docs/storage/README.md](file:///c:/Users/murilo.dutra/Documents/chronicles/docs/storage/README.md).
+Para a arquitetura de armazenamento, provisionamento do bucket no Supabase Storage e detalhes do pipeline de imagens, consulte o guia completo em [docs/storage/README.md](docs/storage/README.md).
 
 As variáveis de ambiente dedicadas a armazenamento e cotas de mídia são:
 - `MEDIA_PUBLIC_BASE_URL`: URL pública base para acesso anônimo às imagens do bucket (ex: `https://<projeto>.supabase.co/storage/v1/object/public/chronicles` ou `http://localhost:9000/chronicles`).
@@ -103,6 +103,9 @@ docker run -d \
   -e SPRING_DATASOURCE_USERNAME="postgres" \
   -e SPRING_DATASOURCE_PASSWORD="postgres" \
   -e JWT_SECRET_KEY="SUA_CHAVE_SECRETA_MUITO_SEGURA_COM_PELO_MENOS_256_BITS" \
+  -e MINIO_ACCESS_KEY="minioadmin" \
+  -e MINIO_SECRET_KEY="minioadmin" \
+  -e MINIO_BOOTSTRAP_BUCKET="false" \
   -e CORS_ALLOWED_ORIGINS="http://localhost:80,http://localhost:4000" \
   chronicles-backend:uat
 ```
