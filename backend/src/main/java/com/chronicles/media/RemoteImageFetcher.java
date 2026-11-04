@@ -8,11 +8,13 @@ import org.springframework.stereotype.Component;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketAddress;
+import java.net.SocketException;
 import java.time.Duration;
 import javax.net.SocketFactory;
 
@@ -178,51 +180,242 @@ public class RemoteImageFetcher {
 
         @Override
         public Socket createSocket() throws IOException {
-            return new Socket() {
-                @Override
-                public void connect(SocketAddress endpoint, int timeout) throws IOException {
-                    if (endpoint instanceof InetSocketAddress isa) {
-                        if (!policy.isAllowedAddress(isa.getAddress())) {
-                            throw new IOException("Address rejected by OutboundPolicy socket guard: " + isa.getAddress());
-                        }
-                    }
-                    super.connect(endpoint, timeout);
-                }
-            };
+            Socket base = delegate.createSocket();
+            return new GuardedSocket(base, policy);
         }
 
         @Override
         public Socket createSocket(String host, int port) throws IOException {
-            InetAddress addr = InetAddress.getByName(host);
-            if (!policy.isAllowedAddress(addr)) {
-                throw new IOException("Address rejected by OutboundPolicy socket guard: " + addr);
-            }
-            return delegate.createSocket(host, port);
+            throw new UnsupportedOperationException("Only createSocket() with connect() is supported");
         }
 
         @Override
         public Socket createSocket(String host, int port, InetAddress localHost, int localPort) throws IOException {
-            InetAddress addr = InetAddress.getByName(host);
-            if (!policy.isAllowedAddress(addr)) {
-                throw new IOException("Address rejected by OutboundPolicy socket guard: " + addr);
-            }
-            return delegate.createSocket(host, port, localHost, localPort);
+            throw new UnsupportedOperationException("Only createSocket() with connect() is supported");
         }
 
         @Override
         public Socket createSocket(InetAddress host, int port) throws IOException {
-            if (!policy.isAllowedAddress(host)) {
-                throw new IOException("Address rejected by OutboundPolicy socket guard: " + host);
-            }
-            return delegate.createSocket(host, port);
+            throw new UnsupportedOperationException("Only createSocket() with connect() is supported");
         }
 
         @Override
         public Socket createSocket(InetAddress address, int port, InetAddress localAddress, int localPort) throws IOException {
-            if (!policy.isAllowedAddress(address)) {
-                throw new IOException("Address rejected by OutboundPolicy socket guard: " + address);
+            throw new UnsupportedOperationException("Only createSocket() with connect() is supported");
+        }
+    }
+
+    static class GuardedSocket extends Socket {
+        private final Socket delegate;
+        private final OutboundPolicy policy;
+
+        GuardedSocket(Socket delegate, OutboundPolicy policy) {
+            this.delegate = delegate;
+            this.policy = policy;
+        }
+
+        @Override
+        public void connect(SocketAddress endpoint) throws IOException {
+            connect(endpoint, 0);
+        }
+
+        @Override
+        public void connect(SocketAddress endpoint, int timeout) throws IOException {
+            if (!(endpoint instanceof InetSocketAddress isa)) {
+                throw new IOException("Unsupported socket address type: " + (endpoint == null ? "null" : endpoint.getClass().getName()));
             }
-            return delegate.createSocket(address, port, localAddress, localPort);
+            if (isa.isUnresolved()) {
+                throw new IOException("Address is unresolved: " + isa.getHostString());
+            }
+            if (!policy.isAllowedAddress(isa.getAddress())) {
+                throw new IOException("Address rejected by OutboundPolicy socket guard: " + isa.getAddress());
+            }
+            delegate.connect(endpoint, timeout);
+        }
+
+        @Override
+        public void bind(SocketAddress bindpoint) throws IOException {
+            delegate.bind(bindpoint);
+        }
+
+        @Override
+        public InetAddress getInetAddress() {
+            return delegate.getInetAddress();
+        }
+
+        @Override
+        public InetAddress getLocalAddress() {
+            return delegate.getLocalAddress();
+        }
+
+        @Override
+        public int getPort() {
+            return delegate.getPort();
+        }
+
+        @Override
+        public int getLocalPort() {
+            return delegate.getLocalPort();
+        }
+
+        @Override
+        public SocketAddress getRemoteSocketAddress() {
+            return delegate.getRemoteSocketAddress();
+        }
+
+        @Override
+        public SocketAddress getLocalSocketAddress() {
+            return delegate.getLocalSocketAddress();
+        }
+
+        @Override
+        public InputStream getInputStream() throws IOException {
+            return delegate.getInputStream();
+        }
+
+        @Override
+        public OutputStream getOutputStream() throws IOException {
+            return delegate.getOutputStream();
+        }
+
+        @Override
+        public void setTcpNoDelay(boolean on) throws SocketException {
+            delegate.setTcpNoDelay(on);
+        }
+
+        @Override
+        public boolean getTcpNoDelay() throws SocketException {
+            return delegate.getTcpNoDelay();
+        }
+
+        @Override
+        public void setSoLinger(boolean on, int linger) throws SocketException {
+            delegate.setSoLinger(on, linger);
+        }
+
+        @Override
+        public int getSoLinger() throws SocketException {
+            return delegate.getSoLinger();
+        }
+
+        @Override
+        public void sendUrgentData(int data) throws IOException {
+            delegate.sendUrgentData(data);
+        }
+
+        @Override
+        public void setOOBInline(boolean on) throws SocketException {
+            delegate.setOOBInline(on);
+        }
+
+        @Override
+        public boolean getOOBInline() throws SocketException {
+            return delegate.getOOBInline();
+        }
+
+        @Override
+        public synchronized void setSoTimeout(int timeout) throws SocketException {
+            delegate.setSoTimeout(timeout);
+        }
+
+        @Override
+        public synchronized int getSoTimeout() throws SocketException {
+            return delegate.getSoTimeout();
+        }
+
+        @Override
+        public synchronized void setSendBufferSize(int size) throws SocketException {
+            delegate.setSendBufferSize(size);
+        }
+
+        @Override
+        public synchronized int getSendBufferSize() throws SocketException {
+            return delegate.getSendBufferSize();
+        }
+
+        @Override
+        public synchronized void setReceiveBufferSize(int size) throws SocketException {
+            delegate.setReceiveBufferSize(size);
+        }
+
+        @Override
+        public synchronized int getReceiveBufferSize() throws SocketException {
+            return delegate.getReceiveBufferSize();
+        }
+
+        @Override
+        public void setKeepAlive(boolean on) throws SocketException {
+            delegate.setKeepAlive(on);
+        }
+
+        @Override
+        public boolean getKeepAlive() throws SocketException {
+            return delegate.getKeepAlive();
+        }
+
+        @Override
+        public void setTrafficClass(int tc) throws SocketException {
+            delegate.setTrafficClass(tc);
+        }
+
+        @Override
+        public int getTrafficClass() throws SocketException {
+            return delegate.getTrafficClass();
+        }
+
+        @Override
+        public void setReuseAddress(boolean on) throws SocketException {
+            delegate.setReuseAddress(on);
+        }
+
+        @Override
+        public boolean getReuseAddress() throws SocketException {
+            return delegate.getReuseAddress();
+        }
+
+        @Override
+        public synchronized void close() throws IOException {
+            delegate.close();
+        }
+
+        @Override
+        public void shutdownInput() throws IOException {
+            delegate.shutdownInput();
+        }
+
+        @Override
+        public void shutdownOutput() throws IOException {
+            delegate.shutdownOutput();
+        }
+
+        @Override
+        public String toString() {
+            return delegate.toString();
+        }
+
+        @Override
+        public boolean isConnected() {
+            return delegate.isConnected();
+        }
+
+        @Override
+        public boolean isBound() {
+            return delegate.isBound();
+        }
+
+        @Override
+        public boolean isClosed() {
+            return delegate.isClosed();
+        }
+
+        @Override
+        public boolean isInputShutdown() {
+            return delegate.isInputShutdown();
+        }
+
+        @Override
+        public boolean isOutputShutdown() {
+            return delegate.isOutputShutdown();
         }
     }
 }
