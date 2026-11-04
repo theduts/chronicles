@@ -31,13 +31,20 @@ docker compose -f docker/docker-compose.yml up -d
 ```
 
 ### Passo 3: Iniciar o Backend Spring Boot
-No diretório `backend/`:
+Como o Spring Boot não carrega arquivos `.env` diretamente da raiz por padrão, as variáveis de ambiente devem ser exportadas na sessão do terminal antes de iniciar:
+
+No Linux/macOS:
 ```bash
 cd backend
-# No Linux/macOS:
+set -a; source ../.env; set +a
 ./mvnw spring-boot:run
-# No Windows PowerShell:
-.\mvnw spring-boot:run
+```
+
+No Windows PowerShell:
+```powershell
+cd backend
+Get-Content ..\.env | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '=' } | ForEach-Object { $k,$v = $_.Split('=',2); [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') }
+.\mvnw.cmd spring-boot:run
 ```
 - **Migrações de Banco:** O Flyway aplica todas as migrações SQL (`db/migration/V1__...` até `V5__...`) automaticamente na inicialização. Não há comando manual de migração.
 - **Swagger / OpenAPI:** Disponível em `http://localhost:8080/swagger-ui.html`
@@ -68,7 +75,7 @@ npm run dev
 | `MINIO_ENDPOINT` | Não | `http://localhost:9000` | Endpoint da API S3 / MinIO para upload de imagens de fichas e avatares. |
 | `MINIO_ACCESS_KEY` | Sim | *Nenhum (definir via .env / env var)* | Access Key do MinIO / bucket S3 (ex: `minioadmin` no compose local). |
 | `MINIO_SECRET_KEY` | Sim | *Nenhum (definir via .env / env var)* | Secret Key do MinIO / bucket S3 (ex: `minioadmin` no compose local). |
-| `MINIO_BUCKET_NAME` | Não | `chronicles-media` | Nome do bucket para armazenamento de mídias. |
+| `MINIO_BUCKET_NAME` | Não | `chronicles` | Nome do bucket para armazenamento de mídias. |
 | `VITE_API_URL` | Sim (no build) | `http://localhost:8080` | URL base do backend. **Bakeada no build do frontend** pelo Vite. |
 
 ### 3.1. Configuração de Armazenamento e Imagens (S3 / Supabase / MinIO)
@@ -103,8 +110,10 @@ docker run -d \
   -e SPRING_DATASOURCE_USERNAME="postgres" \
   -e SPRING_DATASOURCE_PASSWORD="postgres" \
   -e JWT_SECRET_KEY="SUA_CHAVE_SECRETA_MUITO_SEGURA_COM_PELO_MENOS_256_BITS" \
+  -e MINIO_ENDPOINT="http://host.docker.internal:9000" \
   -e MINIO_ACCESS_KEY="minioadmin" \
   -e MINIO_SECRET_KEY="minioadmin" \
+  -e MINIO_BUCKET_NAME="chronicles" \
   -e MINIO_BOOTSTRAP_BUCKET="false" \
   -e CORS_ALLOWED_ORIGINS="http://localhost:80,http://localhost:4000" \
   chronicles-backend:uat
