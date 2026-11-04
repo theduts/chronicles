@@ -277,7 +277,7 @@ public class ImageProcessingService {
         }
     }
 
-    private int readJpegExifOrientation(byte[] data) {
+    int readJpegExifOrientation(byte[] data) {
         int idx = 2; // after SOI
         while (idx + 4 < data.length) {
             if ((data[idx] & 0xFF) != 0xFF) {

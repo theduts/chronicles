@@ -28,6 +28,8 @@ import static com.chronicles.media.MediaAssetService.STORAGE_KEY_PATTERN;
 public class MediaReconciliationJob {
 
     public static final Duration GRACE = Duration.ofHours(24);
+    public static final int MIN_ASSETS_PERCENTAGE_THRESHOLD = 5;
+    public static final double MAX_MISSING_RATIO = 0.5;
 
     private final FileStorageService fileStorageService;
     private final MediaAssetRepository mediaAssetRepository;
@@ -109,9 +111,9 @@ public class MediaReconciliationJob {
         long staleRowsWithoutFileRemoved = 0;
         long unreferencedConfirmedRemoved = 0;
 
-        // Safeguard: abort if storage returned empty but database has multiple assets,
-        // or if an excessive percentage (>50% with >5 assets) would be deleted.
-        if (objects.isEmpty() && allKeys.size() > 5) {
+        // Safeguard 1: abort if storage returned empty but database has any assets.
+        // Prevents accidental mass deletion if bucket listing is empty due to configuration or network errors.
+        if (objects.isEmpty() && !allKeys.isEmpty()) {
             log.error("Listagem de objetos no storage retornou vazio mas existem {} assets no banco. Abortando remoção por segurança.", allKeys.size());
             return;
         }
@@ -120,7 +122,8 @@ public class MediaReconciliationJob {
                 .filter(asset -> !objectKeySet.contains(asset.getStorageKey()))
                 .count();
 
-        if (oldAssets.size() > 5 && missingCount > (oldAssets.size() * 0.5)) {
+        // Safeguard 2: abort if more than 50% of old assets are missing from storage (when at least 5 assets exist).
+        if (oldAssets.size() >= MIN_ASSETS_PERCENTAGE_THRESHOLD && missingCount > (oldAssets.size() * MAX_MISSING_RATIO)) {
             log.error("Mais de 50% dos assets antigos ({}/{}) estão ausentes no storage. Possível falha de listagem. Abortando remoção por segurança.", missingCount, oldAssets.size());
             return;
         }

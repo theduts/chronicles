@@ -377,25 +377,100 @@ class ImageProcessingServiceTest {
     }
 
     @Test
-    @DisplayName("applyExifOrientation correctly maps pixels on canvas for orientations 5 and 7 without creating empty/blank images")
-    void applyExifOrientation_orientations5and7_drawOnCanvas() {
-        BufferedImage src = new BufferedImage(10, 20, BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = src.createGraphics();
-        g.setColor(Color.RED);
-        g.fillRect(0, 0, 10, 20);
-        g.dispose();
+    @DisplayName("applyExifOrientation maps corner pixels accurately for all orientations 2 to 8 on a non-square canvas")
+    void applyExifOrientation_allOrientations_mapPixelsAccurately() {
+        int w = 2;
+        int h = 3;
+        BufferedImage src = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
+        src.setRGB(0, 0, Color.RED.getRGB());
+        src.setRGB(1, 0, Color.GREEN.getRGB());
+        src.setRGB(0, 2, Color.BLUE.getRGB());
+        src.setRGB(1, 2, Color.YELLOW.getRGB());
 
+        int red = Color.RED.getRGB();
+        int green = Color.GREEN.getRGB();
+        int blue = Color.BLUE.getRGB();
+        int yellow = Color.YELLOW.getRGB();
+
+        // 2: Flip Horizontal (w=2, h=3) -> (x,y) -> (w-1-x, y) = (1-x, y)
+        BufferedImage o2 = service.applyExifOrientation(src, 2);
+        assertThat(o2.getWidth()).isEqualTo(2);
+        assertThat(o2.getHeight()).isEqualTo(3);
+        assertThat(o2.getRGB(0, 0)).isEqualTo(green);
+        assertThat(o2.getRGB(1, 0)).isEqualTo(red);
+        assertThat(o2.getRGB(0, 2)).isEqualTo(yellow);
+        assertThat(o2.getRGB(1, 2)).isEqualTo(blue);
+
+        // 3: Rotate 180 (w=2, h=3) -> (x,y) -> (w-1-x, h-1-y) = (1-x, 2-y)
+        BufferedImage o3 = service.applyExifOrientation(src, 3);
+        assertThat(o3.getWidth()).isEqualTo(2);
+        assertThat(o3.getHeight()).isEqualTo(3);
+        assertThat(o3.getRGB(0, 0)).isEqualTo(yellow);
+        assertThat(o3.getRGB(1, 0)).isEqualTo(blue);
+        assertThat(o3.getRGB(0, 2)).isEqualTo(green);
+        assertThat(o3.getRGB(1, 2)).isEqualTo(red);
+
+        // 4: Flip Vertical (w=2, h=3) -> (x,y) -> (x, h-1-y) = (x, 2-y)
+        BufferedImage o4 = service.applyExifOrientation(src, 4);
+        assertThat(o4.getWidth()).isEqualTo(2);
+        assertThat(o4.getHeight()).isEqualTo(3);
+        assertThat(o4.getRGB(0, 0)).isEqualTo(blue);
+        assertThat(o4.getRGB(1, 0)).isEqualTo(yellow);
+        assertThat(o4.getRGB(0, 2)).isEqualTo(red);
+        assertThat(o4.getRGB(1, 2)).isEqualTo(green);
+
+        // 5: Transpose (w=3, h=2) -> (x,y) -> (y, x)
         BufferedImage o5 = service.applyExifOrientation(src, 5);
-        assertThat(o5.getWidth()).isEqualTo(20);
-        assertThat(o5.getHeight()).isEqualTo(10);
-        assertThat(o5.getRGB(0, 0) & 0x00FFFFFF).isEqualTo(0x00FF0000);
-        assertThat(o5.getRGB(19, 9) & 0x00FFFFFF).isEqualTo(0x00FF0000);
+        assertThat(o5.getWidth()).isEqualTo(3);
+        assertThat(o5.getHeight()).isEqualTo(2);
+        assertThat(o5.getRGB(0, 0)).isEqualTo(red);
+        assertThat(o5.getRGB(2, 0)).isEqualTo(blue);
+        assertThat(o5.getRGB(0, 1)).isEqualTo(green);
+        assertThat(o5.getRGB(2, 1)).isEqualTo(yellow);
 
+        // 6: Rotate 90 CW (w=3, h=2) -> (x,y) -> (h-1-y, x) = (2-y, x)
+        BufferedImage o6 = service.applyExifOrientation(src, 6);
+        assertThat(o6.getWidth()).isEqualTo(3);
+        assertThat(o6.getHeight()).isEqualTo(2);
+        assertThat(o6.getRGB(0, 0)).isEqualTo(blue);
+        assertThat(o6.getRGB(2, 0)).isEqualTo(red);
+        assertThat(o6.getRGB(0, 1)).isEqualTo(yellow);
+        assertThat(o6.getRGB(2, 1)).isEqualTo(green);
+
+        // 7: Transverse (w=3, h=2) -> (x,y) -> (h-1-y, w-1-x) = (2-y, 1-x)
         BufferedImage o7 = service.applyExifOrientation(src, 7);
-        assertThat(o7.getWidth()).isEqualTo(20);
-        assertThat(o7.getHeight()).isEqualTo(10);
-        assertThat(o7.getRGB(0, 0) & 0x00FFFFFF).isEqualTo(0x00FF0000);
-        assertThat(o7.getRGB(19, 9) & 0x00FFFFFF).isEqualTo(0x00FF0000);
+        assertThat(o7.getWidth()).isEqualTo(3);
+        assertThat(o7.getHeight()).isEqualTo(2);
+        assertThat(o7.getRGB(0, 0)).isEqualTo(yellow);
+        assertThat(o7.getRGB(2, 0)).isEqualTo(green);
+        assertThat(o7.getRGB(0, 1)).isEqualTo(blue);
+        assertThat(o7.getRGB(2, 1)).isEqualTo(red);
+
+        // 8: Rotate 270 CW (90 CCW) (w=3, h=2) -> (x,y) -> (y, w-1-x) = (y, 1-x)
+        BufferedImage o8 = service.applyExifOrientation(src, 8);
+        assertThat(o8.getWidth()).isEqualTo(3);
+        assertThat(o8.getHeight()).isEqualTo(2);
+        assertThat(o8.getRGB(0, 0)).isEqualTo(green);
+        assertThat(o8.getRGB(2, 0)).isEqualTo(yellow);
+        assertThat(o8.getRGB(0, 1)).isEqualTo(red);
+        assertThat(o8.getRGB(2, 1)).isEqualTo(blue);
+    }
+
+    @Test
+    @DisplayName("readJpegExifOrientation handles corrupt/negative ifd0Offset gracefully and defaults to 1")
+    void readJpegExifOrientation_handlesCorruptIfd0OffsetGracefully() {
+        byte[] jpeg = new byte[]{
+                (byte) 0xFF, (byte) 0xD8, // SOI
+                (byte) 0xFF, (byte) 0xE1, // APP1 marker
+                0x00, 0x10, // length = 16 bytes
+                'E', 'x', 'i', 'f', 0x00, 0x00,
+                'I', 'I', 0x2A, 0x00,
+                (byte) 0xF0, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, // ifd0Offset = 0xFFFFFFF0
+                (byte) 0xFF, (byte) 0xD9 // EOI
+        };
+
+        int orientation = service.readJpegExifOrientation(jpeg);
+        assertThat(orientation).isEqualTo(1);
     }
 
     @Test

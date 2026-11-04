@@ -138,13 +138,62 @@ class MediaReconciliationJobTest {
                 Timestamp.from(now.minus(Duration.ofHours(1))), freshMissingAsset.getId()
         );
 
-        // O bucket não contém nenhum desses objetos
-        when(fileStorageService.list()).thenReturn(List.of());
+        // O bucket contém outros objetos ativos, mas não contém nenhum desses objetos do teste
+        when(fileStorageService.list()).thenReturn(List.of(new StoredObject("unrelated_existing.png", 100, now)));
 
         defaultJob.reconcile();
 
         assertThat(mediaAssetRepository.findById(staleMissingAsset.getId())).isEmpty();
         assertThat(mediaAssetRepository.findById(freshMissingAsset.getId())).isPresent();
+    }
+
+    @Test
+    @DisplayName("Salvaguarda 1: Se listagem do storage vier vazia mas houver assets no banco, aborta e não remove nenhum registro")
+    void reconcile_safeguard_abortsWhenStorageReturnsEmptyWithAnyAssetsInDb() {
+        Instant now = clock.instant();
+
+        MediaAsset staleAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), staleAsset.getId()
+        );
+
+        when(fileStorageService.list()).thenReturn(List.of());
+
+        defaultJob.reconcile();
+
+        // Safeguard 1 deve abortar a execução e preservar o asset no banco
+        assertThat(mediaAssetRepository.findById(staleAsset.getId())).isPresent();
+    }
+
+    @Test
+    @DisplayName("Salvaguarda 2: Se mais de 50% dos assets antigos estiverem ausentes no storage (com >= 5 assets), aborta remoção por segurança")
+    void reconcile_safeguard_abortsWhenMoreThanFiftyPercentOfOldAssetsMissing() {
+        Instant now = clock.instant();
+
+        // Cria 6 assets antigos (>24h)
+        List<MediaAsset> assets = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            MediaAsset a = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+            jdbcTemplate.update(
+                    "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                    Timestamp.from(now.minus(Duration.ofHours(25))), a.getId()
+            );
+            assets.add(a);
+        }
+
+        // Apenas 2 dos 6 objetos estão presentes no storage (4 ausentes = 66.7% > 50%)
+        when(fileStorageService.list()).thenReturn(List.of(
+                new StoredObject(assets.get(0).getStorageKey(), 100, now.minus(Duration.ofHours(25))),
+                new StoredObject(assets.get(1).getStorageKey(), 100, now.minus(Duration.ofHours(25)))
+        ));
+
+        defaultJob.reconcile();
+
+        // Nenhum dos assets deve ser removido devido ao disparo da Salvaguarda 2
+        for (MediaAsset a : assets) {
+            assertThat(mediaAssetRepository.findById(a.getId())).isPresent();
+        }
     }
 
     @Test
