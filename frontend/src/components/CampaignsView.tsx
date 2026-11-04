@@ -137,6 +137,27 @@ export default function CampaignsView({
   const [editCampIlustracaoFile, setEditCampIlustracaoFile] = useState<File | null>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
 
+  // Limpa o object URL da edição quando ele muda ou no desmonte (WR-02)
+  useEffect(() => {
+    return () => {
+      if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
+        URL.revokeObjectURL(editCampIlustracaoBase64);
+      }
+    };
+  }, [editCampIlustracaoBase64]);
+
+  const handleCloseEdit = () => {
+    if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
+      URL.revokeObjectURL(editCampIlustracaoBase64);
+    }
+    setEditCampIlustracaoFile(null);
+    setEditCampIlustracaoBase64('');
+    if (editFileInputRef.current) {
+      editFileInputRef.current.value = '';
+    }
+    setSelectedCampaign(null);
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -405,6 +426,7 @@ export default function CampaignsView({
               setCampaigns(prev => prev.map(c => c.id === updatedCamp.id ? updatedCamp : c));
             }
           } catch (error) {
+            toast.error('Campanha criada, mas a ilustração não pôde ser enviada.');
             showApiErrorToast(error);
           } finally {
             setIsUploadingIllustration(false);
@@ -431,6 +453,9 @@ export default function CampaignsView({
   };
 
   const handleOpenEdit = (camp: Campaign) => {
+    if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
+      URL.revokeObjectURL(editCampIlustracaoBase64);
+    }
     setSelectedCampaign(camp);
     setEditCampName(camp.name);
     setEditCampSubtitle(camp.subtitulo || '');
@@ -463,10 +488,16 @@ export default function CampaignsView({
     if (editCampIlustracaoType === 'link') {
       ilustracao = editCampIlustracaoLink.trim();
     } else if (editCampIlustracaoFile) {
+      if (selectedCampaign.id.startsWith('camp_')) {
+        toast.error('Campanhas locais ainda não sincronizadas não suportam upload de imagens para o servidor. Use um link público.');
+        return;
+      }
       try {
         setIsUploadingIllustration(true);
         const res = await uploadImage(editCampIlustracaoFile, selectedCampaign.id);
         ilustracao = res.url;
+        setEditCampIlustracaoFile(null);
+        setEditCampIlustracaoBase64('');
       } catch (err) {
         showApiErrorToast(err);
         return;
@@ -500,7 +531,7 @@ export default function CampaignsView({
         }
         return c;
       }));
-      setSelectedCampaign(null);
+      handleCloseEdit();
     };
 
     if (campaignId && !campaignId.startsWith('camp_')) {
@@ -872,7 +903,7 @@ export default function CampaignsView({
       {/* MODAL: Visualizar / Editar Campanha */}
       <Modal
         isOpen={!!selectedCampaign}
-        onClose={() => setSelectedCampaign(null)}
+        onClose={handleCloseEdit}
         title={user.role === 'dm' ? 'Editar Campanha' : 'Detalhes da Campanha'}
         icon={<BookOpen className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
