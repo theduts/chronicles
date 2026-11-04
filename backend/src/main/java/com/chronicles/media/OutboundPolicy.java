@@ -20,6 +20,9 @@ public class OutboundPolicy {
     private static final Pattern OKHTTP_IP_LITERAL =
             Pattern.compile("([0-9a-fA-F]*:[0-9a-fA-F:.]*)|([\\d.]+)");
 
+    private static final Pattern STRICT_IPV4_DECIMAL =
+            Pattern.compile("^(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]\\d|\\d)(\\.(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]\\d|\\d)){3}$");
+
     private final Set<Integer> allowedPorts;
     private final Predicate<InetAddress> extraAllowed;
     private final HostResolver resolver;
@@ -75,12 +78,13 @@ public class OutboundPolicy {
                 if (host.contains(":")) {
                     addr = InetAddress.getByName(host);
                 } else {
-                    addr = parseNumericIpLiteral(host);
-                    if (addr == null) {
-                        // Matches OkHttp's numeric literal regex but is not a valid IPv4 address (e.g. 1.2.3.4.5, 127.0.0.1., 1..2).
+                    if (!STRICT_IPV4_DECIMAL.matcher(host).matches()) {
+                        // Matches OkHttp's numeric literal regex but is not a valid strict decimal IPv4 address
+                        // (e.g. 010.0.0.1, 0127.0.0.1, 127.1, 2130706433, 1.2.3.4.5, 127.0.0.1., 1..2).
                         // Reject immediately without falling back to DNS resolution.
                         throw new RemoteImageFetchException(DEFAULT_REJECTION_MESSAGE);
                     }
+                    addr = InetAddress.getByAddress(parseDecimalOctets(host));
                 }
 
                 if (!isAllowedAddress(addr)) {
@@ -146,69 +150,13 @@ public class OutboundPolicy {
         return OKHTTP_IP_LITERAL.matcher(host).matches();
     }
 
-    private InetAddress parseNumericIpLiteral(String host) {
-        if (host.startsWith(".") || host.endsWith(".") || host.contains("..")) {
-            return null;
+    private static byte[] parseDecimalOctets(String host) {
+        String[] parts = host.split("\\.");
+        byte[] raw = new byte[4];
+        for (int i = 0; i < 4; i++) {
+            raw[i] = (byte) Integer.parseInt(parts[i]);
         }
-
-        String[] parts = host.split("\\.", -1);
-        if (parts.length > 4 || parts.length == 0) {
-            return null;
-        }
-
-        long[] values = new long[parts.length];
-        for (int i = 0; i < parts.length; i++) {
-            String p = parts[i];
-            if (p.isEmpty()) {
-                return null;
-            }
-            try {
-                if (p.startsWith("0") && p.length() > 1) {
-                    values[i] = Long.parseLong(p, 8);
-                } else {
-                    values[i] = Long.parseLong(p, 10);
-                }
-            } catch (NumberFormatException e) {
-                return null;
-            }
-        }
-
-        long val;
-        switch (parts.length) {
-            case 1 -> { // 32-bit DWORD (e.g. 2130706433, 0)
-                val = values[0];
-                if (val < 0 || val > 0xFFFFFFFFL) return null;
-            }
-            case 2 -> { // a.b (a: 8-bit, b: 24-bit, e.g. 127.1)
-                if (values[0] < 0 || values[0] > 0xFFL || values[1] < 0 || values[1] > 0xFFFFFFL) return null;
-                val = (values[0] << 24) | values[1];
-            }
-            case 3 -> { // a.b.c (a: 8-bit, b: 8-bit, c: 16-bit)
-                if (values[0] < 0 || values[0] > 0xFFL || values[1] < 0 || values[1] > 0xFFL || values[2] < 0 || values[2] > 0xFFFFL) return null;
-                val = (values[0] << 24) | (values[1] << 16) | values[2];
-            }
-            case 4 -> { // a.b.c.d (four 8-bit octets)
-                for (long v : values) {
-                    if (v < 0 || v > 0xFFL) return null;
-                }
-                val = (values[0] << 24) | (values[1] << 16) | (values[2] << 8) | values[3];
-            }
-            default -> {
-                return null;
-            }
-        }
-
-        byte[] raw = new byte[]{
-                (byte) ((val >> 24) & 0xFF),
-                (byte) ((val >> 16) & 0xFF),
-                (byte) ((val >> 8) & 0xFF),
-                (byte) (val & 0xFF)
-        };
-        try {
-            return InetAddress.getByAddress(raw);
-        } catch (UnknownHostException e) {
-            return null;
-        }
+        return raw;
     }
 
     private boolean isAllowedIpv4(byte[] raw) {

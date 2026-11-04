@@ -76,6 +76,10 @@ class OutboundPolicyTest {
                 "http://127.1/x",
                 "http://0/x",
                 "http://2852039166/x",
+                "http://010.0.0.1/x",
+                "http://0127.0.0.1/x",
+                "http://0127.1/x",
+                "http://0100.0.0.1/x",
                 "http://0177.0.0.1/x",
                 "http://1.2.3.4.5/x",
                 "http://127.0.0.1./x",
@@ -88,6 +92,14 @@ class OutboundPolicyTest {
                     .isInstanceOf(RemoteImageFetchException.class);
             assertThat(resolverCalled.get()).isFalse();
         }
+    }
+
+    @Test
+    @DisplayName("validateUrl accepts valid strict public IPv4 literal")
+    void validateUrl_acceptsStrictPublicIpLiteral() {
+        HttpUrl url = policy.validateUrl("http://93.184.216.34/a.png");
+        assertThat(url.host()).isEqualTo("93.184.216.34");
+        assertThat(url.port()).isEqualTo(80);
     }
 
     @Test
