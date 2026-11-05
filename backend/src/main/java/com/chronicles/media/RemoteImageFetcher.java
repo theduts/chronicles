@@ -15,7 +15,10 @@ import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.SocketException;
+import java.net.SocketOption;
+import java.nio.channels.SocketChannel;
 import java.time.Duration;
+import java.util.Set;
 import javax.net.SocketFactory;
 
 @Slf4j
@@ -416,6 +419,32 @@ public class RemoteImageFetcher {
         @Override
         public boolean isOutputShutdown() {
             return delegate.isOutputShutdown();
+        }
+
+        @Override
+        public <T> Socket setOption(SocketOption<T> name, T value) throws IOException {
+            delegate.setOption(name, value);
+            return this;
+        }
+
+        @Override
+        public <T> T getOption(SocketOption<T> name) throws IOException {
+            return delegate.getOption(name);
+        }
+
+        @Override
+        public Set<SocketOption<?>> supportedOptions() {
+            return delegate.supportedOptions();
+        }
+
+        @Override
+        public void setPerformancePreferences(int connectionTime, int latency, int bandwidth) {
+            delegate.setPerformancePreferences(connectionTime, latency, bandwidth);
+        }
+
+        @Override
+        public SocketChannel getChannel() {
+            return delegate.getChannel();
         }
     }
 }
