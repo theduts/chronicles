@@ -413,9 +413,11 @@ export default function CampaignsView({
 
         if (newCampIlustracaoType === 'upload' && newCampIlustracaoFile && createdCamp?.id) {
           setIsUploadingIllustration(true);
+          let uploadSucceeded = false;
           try {
             const uploadRes = await uploadImage(newCampIlustracaoFile, createdCamp.id);
             if (uploadRes?.url) {
+              uploadSucceeded = true;
               const updatePayload = {
                 name: createdCamp.name || newCampName.trim(),
                 subtitulo: createdCamp.subtitulo || newCampSubtitle.trim(),
@@ -430,9 +432,14 @@ export default function CampaignsView({
             } else {
               toast.error('Campanha criada, mas o servidor não retornou a URL da ilustração.');
             }
-          } catch (error: any) {
-            const serverMsg = error?.response?.data?.message || error?.message || 'Falha ao enviar arquivo';
-            toast.error(`Campanha criada, mas a ilustração não pôde ser enviada: ${serverMsg}`);
+          } catch (error: unknown) {
+            const errObj = error as { response?: { data?: { message?: string } }; message?: string } | undefined;
+            const serverMsg = errObj?.response?.data?.message || errObj?.message || 'Falha na operação';
+            if (uploadSucceeded) {
+              toast.error(`Campanha criada e imagem enviada, mas falhou ao vincular ilustração: ${serverMsg}`);
+            } else {
+              toast.error(`Campanha criada, mas a ilustração não pôde ser enviada: ${serverMsg}`);
+            }
           } finally {
             setIsUploadingIllustration(false);
           }
@@ -562,7 +569,9 @@ export default function CampaignsView({
         setActiveCampaignId(remaining.length > 0 ? remaining[0].id : '');
       }
       setCampaignToDelete(null);
-      handleCloseEdit();
+      if (selectedCampaign?.id === id) {
+        handleCloseEdit();
+      }
     };
 
     if (id && !id.startsWith('camp_')) {
