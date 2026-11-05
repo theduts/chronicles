@@ -30,6 +30,7 @@ public class MediaReconciliationJob {
     public static final Duration GRACE = Duration.ofHours(24);
     public static final int MIN_OLD_ASSETS_FOR_RATIO_CHECK = 5;
     public static final double MAX_MISSING_RATIO = 0.5;
+    public static final int MAX_ORPHAN_DELETION_LIMIT = 50;
 
     private final FileStorageService fileStorageService;
     private final MediaAssetRepository mediaAssetRepository;
@@ -83,17 +84,21 @@ public class MediaReconciliationJob {
 
         List<MediaAsset> oldAssets = mediaAssetRepository.findByCreatedAtBefore(cutoff);
 
+        long standardObjectCount = objects.stream()
+                .filter(obj -> STORAGE_KEY_PATTERN.matcher(obj.key()).matches())
+                .count();
+
         // Safeguard 1: abort if storage returned empty but database has any assets.
         // Prevents accidental mass deletion if bucket listing is empty due to configuration or network errors.
         if (objects.isEmpty() && !allKeys.isEmpty()) {
-            log.error("Listagem de objetos no storage retornou vazio mas existem {} assets no banco. Abortando remoção por segurança.", allKeys.size());
+            log.warn("Listagem de objetos no storage retornou vazio mas existem {} assets no banco. Abortando reconciliação por segurança.", allKeys.size());
             return;
         }
 
-        // Safeguard 1b: abort if database returned empty but storage has objects.
+        // Safeguard 1b: abort if database returned empty but storage has standard-pattern objects.
         // Prevents accidental deletion of bucket objects if DB connection/query returns an empty set.
-        if (allKeys.isEmpty() && !objects.isEmpty()) {
-            log.error("Banco de dados não retornou nenhum storage key, mas existem {} objetos no storage. Possível falha de banco ou migração. Abortando remoção por segurança.", objects.size());
+        if (allKeys.isEmpty() && standardObjectCount > 0) {
+            log.warn("Banco de dados não retornou nenhum storage key, mas existem {} objetos com padrão de mídia no storage. Possível falha de banco ou migração. Abortando reconciliação por segurança.", standardObjectCount);
             return;
         }
 
@@ -104,35 +109,47 @@ public class MediaReconciliationJob {
         // Safeguard 2: for small sets (< 5 old assets), require at least one old asset present in storage if any old assets exist.
         // If 100% of old assets are missing, abort to protect against pointing to a wrong bucket containing unrelated objects.
         if (!oldAssets.isEmpty() && oldAssets.size() < MIN_OLD_ASSETS_FOR_RATIO_CHECK && missingCount == oldAssets.size()) {
-            log.error("Nenhum dos {} assets antigos foi encontrado no storage. Possível bucket incorreto ou falha de sincronização. Abortando remoção por segurança.", oldAssets.size());
+            log.warn("Nenhum dos {} assets antigos foi encontrado no storage. Possível bucket incorreto ou falha de sincronização. Execução de reconciliação abortada por segurança.", oldAssets.size());
             return;
         }
 
         // Safeguard 2b: abort if more than 50% of old assets are missing from storage (when at least 5 assets exist).
         if (oldAssets.size() >= MIN_OLD_ASSETS_FOR_RATIO_CHECK && missingCount > (oldAssets.size() * MAX_MISSING_RATIO)) {
-            log.error("Mais de 50% dos assets antigos ({}/{}) estão ausentes no storage. Possível falha de listagem. Abortando remoção por segurança.", missingCount, oldAssets.size());
+            log.warn("Mais de 50% dos assets antigos ({}/{}) estão ausentes no storage. Possível falha de listagem. Execução de reconciliação abortada por segurança.", missingCount, oldAssets.size());
             return;
         }
 
-        long ignoredNonStandard = 0;
+        long ignoredNonStandard = objects.stream()
+                .filter(obj -> !STORAGE_KEY_PATTERN.matcher(obj.key()).matches())
+                .count();
         long orphanedObjectsRemoved = 0;
 
         if (orphanObjectsEnabled) {
-            for (StoredObject obj : objects) {
-                if (!STORAGE_KEY_PATTERN.matcher(obj.key()).matches()) {
-                    ignoredNonStandard++;
-                    continue;
-                }
+            List<StoredObject> candidateOrphans = objects.stream()
+                    .filter(obj -> STORAGE_KEY_PATTERN.matcher(obj.key()).matches())
+                    .filter(obj -> !knownKeySet.contains(obj.key()))
+                    .filter(obj -> obj.lastModified() != null && obj.lastModified().isBefore(cutoff))
+                    .toList();
 
-                if (!knownKeySet.contains(obj.key())) {
-                    if (obj.lastModified() != null && obj.lastModified().isBefore(cutoff)) {
-                        if (!mediaReferenceChecker.isReferenced(obj.key())) {
-                            try {
-                                fileStorageService.remove(obj.key());
-                                orphanedObjectsRemoved++;
-                            } catch (Exception e) {
-                                log.warn("Falha ao remover objeto órfão {} do armazenamento; prosseguindo reconciliação", obj.key(), e);
-                            }
+            boolean excessiveOrphans = false;
+            if (standardObjectCount >= MIN_OLD_ASSETS_FOR_RATIO_CHECK && candidateOrphans.size() > (standardObjectCount * MAX_MISSING_RATIO)) {
+                log.error("Candidatos a órfãos ({}/{}) excedem a proporção limite de {} dos objetos padrão no storage. Possível banco incorreto ou desatualizado. Abortando remoção de órfãos.",
+                        candidateOrphans.size(), standardObjectCount, MAX_MISSING_RATIO);
+                excessiveOrphans = true;
+            } else if (candidateOrphans.size() > MAX_ORPHAN_DELETION_LIMIT) {
+                log.error("Candidatos a órfãos ({}) excedem o limite absoluto por execução ({}). Abortando remoção de órfãos por segurança.",
+                        candidateOrphans.size(), MAX_ORPHAN_DELETION_LIMIT);
+                excessiveOrphans = true;
+            }
+
+            if (!excessiveOrphans) {
+                for (StoredObject obj : candidateOrphans) {
+                    if (!mediaReferenceChecker.isReferenced(obj.key())) {
+                        try {
+                            fileStorageService.remove(obj.key());
+                            orphanedObjectsRemoved++;
+                        } catch (Exception e) {
+                            log.warn("Falha ao remover objeto órfão {} do armazenamento; prosseguindo reconciliação", obj.key(), e);
                         }
                     }
                 }

@@ -337,4 +337,85 @@ class MediaReconciliationJobTest {
         assertThat(mediaAssetRepository.findById(oldAsset1.getId())).isPresent();
         assertThat(mediaAssetRepository.findById(oldAsset2.getId())).isPresent();
     }
+
+    @Test
+    @DisplayName("WR-02: Se banco tiver apenas asset recente (<24h) mas storage tiver muitos órfãos antigos (>50%), aborta remoção de órfãos")
+    void reconcile_orphanCap_abortsOrphanRemovalWhenCandidateOrphansExceedRatio() {
+        Instant now = clock.instant();
+
+        // 1 asset recente no banco (< 24h)
+        MediaAsset freshAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+
+        // 6 objetos padrão antigos no storage (> 24h), nenhum deles no banco
+        List<StoredObject> storageObjects = new java.util.ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            storageObjects.add(new StoredObject(UUID.randomUUID() + ".png", 100, now.minus(Duration.ofHours(25))));
+        }
+
+        when(fileStorageService.list()).thenReturn(storageObjects);
+
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(anyString())).thenReturn(false);
+
+        MediaReconciliationJob jobWithOrphanEnabled = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, false, true
+        );
+        jobWithOrphanEnabled.reconcile();
+
+        // Como candidatos a órfãos (6/6 = 100%) excedem MAX_MISSING_RATIO (50%), nenhum deve ser removido
+        verify(fileStorageService, never()).remove(anyString());
+    }
+
+    @Test
+    @DisplayName("WR-03: Salvaguarda 1b não aborta quando storage contém apenas chaves fora do padrão e banco não possui assets")
+    void reconcile_safeguard1b_doesNotAbortWhenOnlyNonStandardObjectsInStorage() {
+        Instant now = clock.instant();
+
+        // Apenas objeto fora do padrão (ex: avatar.png legado)
+        StoredObject nonStandard = new StoredObject("avatar.png", 1024, now.minus(Duration.ofHours(25)));
+        when(fileStorageService.list()).thenReturn(List.of(nonStandard));
+
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(anyString())).thenReturn(false);
+
+        MediaReconciliationJob jobWithOrphanEnabled = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, false, true
+        );
+        jobWithOrphanEnabled.reconcile();
+
+        // Objeto fora do padrão é apenas ignorado, sem erro de abort e sem chamar remove
+        verify(fileStorageService, never()).remove(anyString());
+    }
+
+    @Test
+    @DisplayName("IN-05: Salvaguarda 2 com orphan-enabled protege remoção de órfãos quando small-set falha")
+    void reconcile_safeguardSmallSet_withOrphanEnabled_neverCallsRemove() {
+        Instant now = clock.instant();
+
+        MediaAsset oldAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), oldAsset.getId()
+        );
+
+        String orphanKey = UUID.randomUUID() + ".png";
+        when(fileStorageService.list()).thenReturn(List.of(
+                new StoredObject(orphanKey, 100, now.minus(Duration.ofHours(25)))
+        ));
+
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(anyString())).thenReturn(false);
+
+        MediaReconciliationJob jobWithOrphanEnabled = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, false, true
+        );
+        jobWithOrphanEnabled.reconcile();
+
+        // Aborta antes do loop de órfãos devido à Salvaguarda 2 (old asset ausente no storage)
+        verify(fileStorageService, never()).remove(anyString());
+        assertThat(mediaAssetRepository.findById(oldAsset.getId())).isPresent();
+    }
 }
