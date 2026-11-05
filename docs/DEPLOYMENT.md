@@ -21,7 +21,7 @@ Para executar a aplicação localmente sem Docker:
 ```bash
 git clone https://github.com/theduts/chronicles.git
 cd chronicles
-cp .env.example .env  # se aplicável, ajuste credenciais caso necessário
+cp .env.example .env  # obrigatório: preencha JWT_SECRET_KEY (openssl rand -base64 32) e credenciais
 ```
 
 ### Passo 2: Iniciar Banco de Dados e Storage Local (Dev Compose)
@@ -43,7 +43,7 @@ set -a; source ../.env; set +a
 No Windows PowerShell:
 ```powershell
 cd backend
-Get-Content ..\.env | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '=' } | ForEach-Object { $k,$v = $_.Split('=',2); [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') }
+Get-Content ..\.env | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '=' } | ForEach-Object { $k,$v = $_.Split('=',2); [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim().Trim('"'), 'Process') }
 .\mvnw.cmd spring-boot:run
 ```
 - **Migrações de Banco:** O Flyway aplica todas as migrações SQL (`db/migration/V1__...` até `V5__...`) automaticamente na inicialização. Não há comando manual de migração.
@@ -69,7 +69,7 @@ npm run dev
 | `SPRING_DATASOURCE_URL` | Sim | `jdbc:postgresql://localhost:4321/chronicles` | URL JDBC de conexão com o PostgreSQL (em prod, apontar para o Supabase). |
 | `SPRING_DATASOURCE_USERNAME` | Sim | `postgres` | Usuário do banco de dados PostgreSQL. |
 | `SPRING_DATASOURCE_PASSWORD` | Sim | `postgres` | Senha do banco de dados PostgreSQL. |
-| `JWT_SECRET_KEY` | **SIM (CRÍTICA)** | *Nenhum (obrigatória via .env / env var)* | **Chave HMAC-SHA de 256+ bits para assinatura dos tokens JWT. Em produção, NUNCA utilize valores previsíveis.** |
+| `JWT_SECRET_KEY` | **SIM (CRÍTICA)** | *Nenhum (obrigatória via .env / env var)* | **Chave HMAC-SHA em Base64 de pelo menos 32 bytes (256 bits) para assinatura dos tokens JWT. Gere com `openssl rand -base64 32`. Em produção, NUNCA utilize valores previsíveis.** |
 | `JWT_EXPIRATION_MS` | Não | `86400000` (24 horas) | Tempo de vida dos tokens de autenticação em milissegundos. |
 | `CORS_ALLOWED_ORIGINS` | Sim | `http://localhost:3000,http://localhost:4000,http://localhost:5173` | Lista separada por vírgulas das URLs autorizadas a consumir a API. |
 | `MINIO_ENDPOINT` | Não | `http://localhost:9000` | Endpoint da API S3 / MinIO para upload de imagens de fichas e avatares. |
@@ -109,7 +109,7 @@ docker run -d \
   -e SPRING_DATASOURCE_URL="jdbc:postgresql://host.docker.internal:4321/chronicles" \
   -e SPRING_DATASOURCE_USERNAME="postgres" \
   -e SPRING_DATASOURCE_PASSWORD="postgres" \
-  -e JWT_SECRET_KEY="SUA_CHAVE_SECRETA_MUITO_SEGURA_COM_PELO_MENOS_256_BITS" \
+  -e JWT_SECRET_KEY="<gerar_com: openssl rand -base64 32>" \
   -e MINIO_ENDPOINT="http://host.docker.internal:9000" \
   -e MINIO_ACCESS_KEY="minioadmin" \
   -e MINIO_SECRET_KEY="minioadmin" \

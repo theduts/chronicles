@@ -26,7 +26,14 @@ public class JwtService {
 
     @PostConstruct
     void validateSecret() {
-        getSigningKey();
+        if (secretKey == null || secretKey.isBlank()) {
+            throw new IllegalStateException("security.jwt.secret-key (JWT_SECRET_KEY) must be Base64 of at least 32 bytes (256 bits) and cannot be null or empty");
+        }
+        try {
+            getSigningKey();
+        } catch (Exception e) {
+            throw new IllegalStateException("security.jwt.secret-key (JWT_SECRET_KEY) must be Base64 of at least 32 bytes (256 bits): " + e.getMessage(), e);
+        }
     }
 
     public String extractUsername(String token) {

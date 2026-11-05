@@ -70,7 +70,7 @@ Consulte o [Guia Completo de Execução e Deployment](docs/DEPLOYMENT.md) para i
 - **Banco e Storage Local:** `docker compose -f docker/docker-compose.yml up -d` (Postgres na porta 4321, MinIO na 9000).
 
 #### 1. Backend (Spring Boot 3 / Java 21)
-> **Atenção:** O backend requer as variáveis `JWT_SECRET_KEY`, `MINIO_ACCESS_KEY` e `MINIO_SECRET_KEY` exportadas no ambiente (o Spring Boot não lê o arquivo `.env` da raiz automaticamente). Configure seu `.env` a partir do [.env.example](.env.example) e exporte as variáveis antes de iniciar:
+> **Atenção:** O backend requer as variáveis `JWT_SECRET_KEY` (Base64 de pelo menos 32 bytes gerada via `openssl rand -base64 32`), `MINIO_ACCESS_KEY` e `MINIO_SECRET_KEY` exportadas no ambiente (o Spring Boot não lê o arquivo `.env` da raiz automaticamente). Configure seu `.env` a partir do [.env.example](.env.example) e exporte as variáveis antes de iniciar:
 
 No Linux/macOS:
 ```bash
@@ -82,7 +82,7 @@ set -a; source ../.env; set +a
 No Windows PowerShell:
 ```powershell
 cd backend
-Get-Content ..\.env | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '=' } | ForEach-Object { $k,$v = $_.Split('=',2); [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim(), 'Process') }
+Get-Content ..\.env | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '=' } | ForEach-Object { $k,$v = $_.Split('=',2); [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim().Trim('"'), 'Process') }
 .\mvnw.cmd spring-boot:run
 ```
 O Flyway aplicará as migrações automaticamente no banco de dados e o Swagger estará acessível em `http://localhost:8080/swagger-ui.html`.

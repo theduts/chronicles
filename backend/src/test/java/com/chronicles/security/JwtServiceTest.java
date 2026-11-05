@@ -15,8 +15,8 @@ class JwtServiceTest {
     @DisplayName("Chave Base64 válida de 256 bits passa na validação de startup")
     void validateSecret_validBase64Key_success() {
         JwtService jwtService = new JwtService();
-        // 32 bytes (256 bits) codificados em base64
-        ReflectionTestUtils.setField(jwtService, "secretKey", "404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970");
+        // 32 bytes (256 bits) codificados em base64 (44 chars com padding)
+        ReflectionTestUtils.setField(jwtService, "secretKey", "dGVzdC1zZWNyZXQta2V5LTMyLWJ5dGVzLWxvbmctZXhhY3RseSE=");
         ReflectionTestUtils.setField(jwtService, "jwtExpiration", 86400000L);
 
         jwtService.validateSecret();
@@ -26,23 +26,48 @@ class JwtServiceTest {
     }
 
     @Test
-    @DisplayName("Chave inválida com hífen (não-base64) falha imediatamente no validateSecret")
-    void validateSecret_invalidBase64_throwsDecodingException() {
+    @DisplayName("Chave vazia ou nula falha com IllegalStateException citando JWT_SECRET_KEY")
+    void validateSecret_emptyOrNull_throwsIllegalStateException() {
+        JwtService jwtService = new JwtService();
+
+        ReflectionTestUtils.setField(jwtService, "secretKey", "");
+        assertThatThrownBy(jwtService::validateSecret)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_SECRET_KEY");
+
+        ReflectionTestUtils.setField(jwtService, "secretKey", "   ");
+        assertThatThrownBy(jwtService::validateSecret)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_SECRET_KEY");
+
+        ReflectionTestUtils.setField(jwtService, "secretKey", null);
+        assertThatThrownBy(jwtService::validateSecret)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_SECRET_KEY");
+    }
+
+    @Test
+    @DisplayName("Chave inválida com hífen (não-base64) falha com IllegalStateException envolvendo DecodingException")
+    void validateSecret_invalidBase64_throwsIllegalStateException() {
         JwtService jwtService = new JwtService();
         ReflectionTestUtils.setField(jwtService, "secretKey", "change-me-generate-with-openssl-rand-hex-32");
 
         assertThatThrownBy(jwtService::validateSecret)
-                .isInstanceOf(DecodingException.class);
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_SECRET_KEY")
+                .hasCauseInstanceOf(DecodingException.class);
     }
 
     @Test
-    @DisplayName("Chave fraca (< 256 bits) falha imediatamente no validateSecret")
-    void validateSecret_weakKey_throwsWeakKeyException() {
+    @DisplayName("Chave fraca (< 256 bits) falha com IllegalStateException envolvendo WeakKeyException")
+    void validateSecret_weakKey_throwsIllegalStateException() {
         JwtService jwtService = new JwtService();
-        // 8 bytes em base64
+        // 6 bytes em base64 ("secret")
         ReflectionTestUtils.setField(jwtService, "secretKey", "c2VjcmV0");
 
         assertThatThrownBy(jwtService::validateSecret)
-                .isInstanceOf(WeakKeyException.class);
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("JWT_SECRET_KEY")
+                .hasCauseInstanceOf(WeakKeyException.class);
     }
 }
