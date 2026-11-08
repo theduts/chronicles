@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
-import { uploadImage } from '../services/api/upload';
+import { deleteImage, isDefinitiveReject, uploadImage } from '../services/api/upload';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
 import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw, Mail, UserMinus, Loader2 } from 'lucide-react';
 import { Campaign } from '../types';
@@ -414,10 +414,12 @@ export default function CampaignsView({
         if (newCampIlustracaoType === 'upload' && newCampIlustracaoFile && createdCamp?.id) {
           setIsUploadingIllustration(true);
           let uploadSucceeded = false;
+          let uploadedKey: string | undefined;
           try {
             const uploadRes = await uploadImage(newCampIlustracaoFile, createdCamp.id);
             if (uploadRes?.url) {
               uploadSucceeded = true;
+              uploadedKey = uploadRes.key;
               const updatePayload = {
                 name: createdCamp.name || newCampName.trim(),
                 subtitulo: createdCamp.subtitulo || newCampSubtitle.trim(),
@@ -430,13 +432,25 @@ export default function CampaignsView({
               queryClient.invalidateQueries({ queryKey: ['campaigns'] });
               setCampaigns(prev => prev.map(c => c.id === updatedCamp.id ? updatedCamp : c));
             } else {
+              if (uploadRes?.key) {
+                deleteImage(uploadRes.key).catch(() => undefined);
+              }
               toast.error('Campanha criada, mas o servidor não retornou a URL da ilustração.');
             }
           } catch (error: unknown) {
-            const errObj = error as { response?: { data?: { message?: string } }; message?: string } | undefined;
-            const serverMsg = errObj?.response?.data?.message || errObj?.message || 'Falha na operação';
-            if (uploadSucceeded) {
-              toast.error(`Campanha criada e imagem enviada, mas falhou ao vincular ilustração: ${serverMsg}`);
+            const errObj = error as { response?: { data?: { detail?: unknown } }; message?: string } | undefined;
+            const detail = errObj?.response?.data?.detail;
+            const serverMsg = (typeof detail === 'string' && detail) || errObj?.message || 'Falha na operação';
+            // Só apaga quando o servidor recusou de fato; em timeout/queda o PUT pode ter sido aplicado e a campanha já aponta para a imagem.
+            const rejected = isDefinitiveReject(error);
+            if (uploadedKey && rejected) {
+              // A imagem ficou sem vínculo e ocuparia a cota para sempre; devolve o espaço.
+              deleteImage(uploadedKey).catch(() => undefined);
+            }
+            if (uploadSucceeded && rejected) {
+              toast.error(`Campanha criada, mas não foi possível vincular a ilustração: ${serverMsg}`);
+            } else if (uploadSucceeded) {
+              toast.error('Campanha criada, mas não foi possível confirmar o vínculo da ilustração. Verifique e tente novamente.');
             } else {
               toast.error(`Campanha criada, mas a ilustração não pôde ser enviada: ${serverMsg}`);
             }

@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { api } from '../api';
 
 export interface UploadImageResult {
@@ -19,4 +20,13 @@ export async function uploadImage(file: File, campaignId?: string): Promise<Uplo
   });
 
   return response.data;
+}
+
+export async function deleteImage(key: string): Promise<void> {
+  await api.delete(`/uploads/images/${encodeURIComponent(key)}`);
+}
+
+/** Só uma resposta 4xx/5xx prova que o servidor recusou; timeout/queda de rede deixam o resultado ambíguo. */
+export function isDefinitiveReject(error: unknown): boolean {
+  return axios.isAxiosError(error) && !!error.response;
 }
