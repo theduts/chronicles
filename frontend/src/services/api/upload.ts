@@ -1,5 +1,5 @@
 import { api } from '../api';
-import { mediaKeyFromUrl, publicBaseFromUpload } from './mediaKey';
+import { canReleaseKey, mediaKeyFromUrl, publicBaseFromUpload } from './mediaKey';
 
 export interface UploadImageResult {
   key: string;
@@ -43,6 +43,19 @@ function configuredPublicBaseUrl(): string | null {
  */
 export function keyFromUrl(url: string | null | undefined): string | null {
   return mediaKeyFromUrl(url, configuredPublicBaseUrl());
+}
+
+/**
+ * Libera a imagem salva em `url` apenas se nenhuma das `otherUrls` (todas as outras imagens carregadas) usa a mesma key.
+ * `otherUrls` null = alguma fonte não está carregada: não libera. O DELETE do backend não checa referências, então a
+ * verificação definitiva é o reference checker server-side da Fase 12 (WR-04).
+ */
+export function releaseImageIfUnshared(
+  url: string | null | undefined,
+  otherUrls: ReadonlyArray<string | null | undefined> | null,
+): void {
+  const key = keyFromUrl(url);
+  if (canReleaseKey(key, otherUrls, keyFromUrl)) releaseImage(key);
 }
 
 /** Devolve a cota de uma imagem sem bloquear a UI; falhas são ignoradas (o servidor ainda reconcilia). */

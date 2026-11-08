@@ -4,7 +4,10 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
-import { deleteImage, isDefinitiveReject, keyFromUrl, releaseImage, uploadImage } from '../services/api/upload';
+import { deleteImage, isDefinitiveReject, keyFromUrl, releaseImage, releaseImageIfUnshared, uploadImage } from '../services/api/upload';
+import { useLoreQuery } from '../hooks/useLoreMutations';
+import { useChroniclesQuery } from '../hooks/useChroniclesMutations';
+import { useCampaignNpcs } from '../hooks/useNpcMutations';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
 import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw, Mail, UserMinus, Loader2 } from 'lucide-react';
 import { Campaign } from '../types';
@@ -191,6 +194,12 @@ export default function CampaignsView({
   };
 
   const queryClient = useQueryClient();
+
+  // Imagens dos outros itens da campanha em edição, para não liberar uma ilustração que outro item reutiliza (WR-04).
+  const editingServerCampaignId = selectedCampaign && !selectedCampaign.id.startsWith('camp_') ? selectedCampaign.id : undefined;
+  const { data: editingLore = [], isSuccess: isEditingLoreLoaded } = useLoreQuery(editingServerCampaignId);
+  const { data: editingChronicles = [], isSuccess: isEditingChroniclesLoaded } = useChroniclesQuery(editingServerCampaignId);
+  const { data: editingNpcs = [], isSuccess: isEditingNpcsLoaded } = useCampaignNpcs(editingServerCampaignId, { personaOnly: true });
 
   const createCampaignMutation = useMutation({
     mutationFn: async (payload: {
@@ -558,6 +567,16 @@ export default function CampaignsView({
 
     const campaignId = selectedCampaign.id;
     const previousKey = keyFromUrl(selectedCampaign.ilustracao);
+    const previousUrl = selectedCampaign.ilustracao;
+    // null = alguma fonte não carregou: a ilustração anterior não é liberada (prefere vazar cota a apagar imagem em uso).
+    const otherUrls: (string | null | undefined)[] | null = editingServerCampaignId && isEditingLoreLoaded && isEditingChroniclesLoaded && isEditingNpcsLoaded
+      ? [
+          ...campaigns.filter((c) => c.id !== campaignId).map((c) => c.ilustracao),
+          ...editingLore.map((l) => l.imageUrl),
+          ...editingChronicles.map((c) => c.illustrationUrl),
+          ...editingNpcs.flatMap((n) => [n.portraitUrl, n.image]),
+        ]
+      : null;
     // O save assume a posse da key: a partir daqui fechar/cancelar o modal não pode mais liberá-la (WR-01).
     const pendingKey = pendingIlustracaoKeyRef.current;
     pendingIlustracaoKeyRef.current = null;
@@ -587,7 +606,7 @@ export default function CampaignsView({
             applyLocalUpdate();
             // Só agora o servidor confirmou o novo vínculo; a imagem antiga e um upload que não foi usado podem sair.
             const savedKey = keyFromUrl(ilustracao);
-            if (previousKey && previousKey !== savedKey) releaseImage(previousKey);
+            if (previousKey && previousKey !== savedKey) releaseImageIfUnshared(previousUrl, otherUrls);
             if (pendingKey && pendingKey !== savedKey) releaseImage(pendingKey);
           },
           onError: (error) => {

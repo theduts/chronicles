@@ -49,7 +49,7 @@ import { useCampaignNpcs } from '../hooks/useNpcMutations';
 import { toRoman, formatDisplayDate } from './ChroniclesView';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
-import { isDefinitiveReject, keyFromUrl, releaseImage, uploadImage } from '../services/api/upload';
+import { isDefinitiveReject, keyFromUrl, releaseImage, releaseImageIfUnshared, uploadImage } from '../services/api/upload';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
 
 interface CampaignHistoryViewProps {
@@ -150,9 +150,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [searchTerm, setSearchTerm] = useState('');
 
   // Server state via React Query
-  const { data: dbLore = [], isLoading: isLoadingLore } = useLoreQuery(campaignId);
-  const { data: dbChronicles = [] } = useChroniclesQuery(campaignId);
-  const { data: personaNpcs = [] } = useCampaignNpcs(campaignId, { personaOnly: true });
+  const { data: dbLore = [], isLoading: isLoadingLore, isSuccess: isLoreLoaded } = useLoreQuery(campaignId);
+  const { data: dbChronicles = [], isSuccess: isChroniclesLoaded } = useChroniclesQuery(campaignId);
+  const { data: personaNpcs = [], isSuccess: isNpcsLoaded } = useCampaignNpcs(campaignId, { personaOnly: true });
   const { data: contracts = [] } = useContractsQuery(campaignId);
   const [isCreatingContract, setIsCreatingContract] = useState(false);
   const createLoreMutation = useCreateLoreMutation(campaignId);
@@ -589,14 +589,41 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     releaseImage(pendingUploads.current.get(slot));
     pendingUploads.current.delete(slot);
   };
-  const imageSaveOptions = (slot: (url: string) => void, oldUrl: string | undefined, newUrl: string | undefined) => {
+
+  // URLs de imagem de todos os outros itens carregados (lore, galeria, personas, crônicas, ilustração da campanha),
+  // sem o item `ownerId`. null = alguma fonte ainda não carregou: o chamador não deve liberar nada (WR-04).
+  const otherImageUrls = (ownerId?: string): (string | null | undefined)[] | null => {
+    if (campaignId && !(isLoreLoaded && isChroniclesLoaded && isNpcsLoaded)) return null;
+    const notOwner = (item: { id: string }) => item.id !== ownerId;
+    return [
+      activeCampaign?.ilustracao,
+      activeCampaign?.illustrationUrl,
+      ...dbLore.filter(notOwner).map((l) => l.imageUrl),
+      ...dbChronicles.map((c) => c.illustrationUrl || (c as any).ilustration_url),
+      ...personaNpcs.filter(notOwner).flatMap((n) => [n.portraitUrl, n.image]),
+      ...localPantheon.filter(notOwner).map((i) => i.image),
+      ...localFactions.filter(notOwner).map((i) => i.image),
+      ...localGeo.filter(notOwner).map((i) => i.image),
+      ...localMaps.filter(notOwner).map((i) => i.url),
+      ...localPersonas.filter(notOwner).map((i) => i.image),
+      ...localPhotos.filter(notOwner).map((i) => i.url),
+    ];
+  };
+
+  const imageSaveOptions = (
+    slot: (url: string) => void,
+    oldUrl: string | undefined,
+    newUrl: string | undefined,
+    ownerId?: string,
+  ) => {
     const pendingKey = pendingUploads.current.get(slot);
     pendingUploads.current.delete(slot);
     const oldKey = keyFromUrl(oldUrl);
     const newKey = keyFromUrl(newUrl);
+    const others = oldKey && oldKey !== newKey ? otherImageUrls(ownerId) : null;
     return {
       onSuccess: () => {
-        if (oldKey && oldKey !== newKey) releaseImage(oldKey);
+        if (oldKey && oldKey !== newKey) releaseImageIfUnshared(oldUrl, others);
         if (pendingKey && pendingKey !== newKey) releaseImage(pendingKey);
       },
       // Em timeout/queda o servidor pode ter aplicado o vínculo: só uma recusa definitiva libera a imagem nova.
@@ -823,7 +850,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       description: editPersonaDescription.trim(),
     };
 
-    const imgOpts = imageSaveOptions(setEditPersonaImage, selectedPersona.image, updatedPersonaItem.image);
+    const imgOpts = imageSaveOptions(setEditPersonaImage, selectedPersona.image, updatedPersonaItem.image, selectedPersona.id);
     if (campaignId) {
       const isExisting = selectedPersona.id && !selectedPersona.id.startsWith('per-');
       const payload = {
@@ -856,13 +883,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const handleDeletePersona = () => {
     if (!selectedPersona) return;
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageKey = keyFromUrl(selectedPersona.image);
+    const imageUrl = selectedPersona.image;
+    const others = otherImageUrls(selectedPersona.id);
     if (campaignId && selectedPersona.id && !selectedPersona.id.startsWith('per-')) {
-      deleteLoreMutation.mutate(selectedPersona.id, { onSuccess: () => releaseImage(imageKey) });
+      deleteLoreMutation.mutate(selectedPersona.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
     } else {
       const updatedList = personas.filter((p) => p.id !== selectedPersona.id);
       savePersonas(updatedList);
-      releaseImage(imageKey);
+      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedPersona(null);
     setShowDeletePersonaConfirm(false);
@@ -918,7 +946,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       description: editMapDescription.trim(),
     };
 
-    const imgOpts = imageSaveOptions(setEditMapUrl, selectedMap.url, updatedMapItem.url);
+    const imgOpts = imageSaveOptions(setEditMapUrl, selectedMap.url, updatedMapItem.url, selectedMap.id);
     if (campaignId) {
       const isExisting = selectedMap.id && !selectedMap.id.startsWith('map-');
       const payload = {
@@ -951,13 +979,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const handleDeleteMap = () => {
     if (!selectedMap) return;
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageKey = keyFromUrl(selectedMap.url);
+    const imageUrl = selectedMap.url;
+    const others = otherImageUrls(selectedMap.id);
     if (campaignId && selectedMap.id && !selectedMap.id.startsWith('map-')) {
-      deleteLoreMutation.mutate(selectedMap.id, { onSuccess: () => releaseImage(imageKey) });
+      deleteLoreMutation.mutate(selectedMap.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
     } else {
       const updatedList = maps.filter((m) => m.id !== selectedMap.id);
       saveMaps(updatedList);
-      releaseImage(imageKey);
+      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedMap(null);
     setShowDeleteMapConfirm(false);
@@ -1042,7 +1071,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       image: editGeoImage.trim(),
     };
 
-    const imgOpts = imageSaveOptions(setEditGeoImage, selectedGeo.image, updatedGeo.image);
+    const imgOpts = imageSaveOptions(setEditGeoImage, selectedGeo.image, updatedGeo.image, selectedGeo.id);
     if (campaignId) {
       const isExisting = selectedGeo.id && !selectedGeo.id.startsWith('geo-');
       const payload = {
@@ -1078,13 +1107,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const handleDeleteGeo = () => {
     if (!selectedGeo) return;
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageKey = keyFromUrl(selectedGeo.image);
+    const imageUrl = selectedGeo.image;
+    const others = otherImageUrls(selectedGeo.id);
     if (campaignId && selectedGeo.id && !selectedGeo.id.startsWith('geo-')) {
-      deleteLoreMutation.mutate(selectedGeo.id, { onSuccess: () => releaseImage(imageKey) });
+      deleteLoreMutation.mutate(selectedGeo.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
     } else {
       const updatedList = geo.filter((g) => g.id !== selectedGeo.id);
       saveGeo(updatedList);
-      releaseImage(imageKey);
+      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedGeo(null);
     setShowDeleteGeoConfirm(false);
@@ -1136,7 +1166,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       image: editFactionImage.trim(),
     };
 
-    const imgOpts = imageSaveOptions(setEditFactionImage, selectedFaction.image, updatedFaction.image);
+    const imgOpts = imageSaveOptions(setEditFactionImage, selectedFaction.image, updatedFaction.image, selectedFaction.id);
     if (campaignId) {
       const isExisting = selectedFaction.id && !selectedFaction.id.startsWith('fac-');
       const payload = {
@@ -1173,13 +1203,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const handleDeleteFaction = () => {
     if (!selectedFaction) return;
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageKey = keyFromUrl(selectedFaction.image);
+    const imageUrl = selectedFaction.image;
+    const others = otherImageUrls(selectedFaction.id);
     if (campaignId && selectedFaction.id && !selectedFaction.id.startsWith('fac-')) {
-      deleteLoreMutation.mutate(selectedFaction.id, { onSuccess: () => releaseImage(imageKey) });
+      deleteLoreMutation.mutate(selectedFaction.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
     } else {
       const updatedList = factions.filter((f) => f.id !== selectedFaction.id);
       saveFactions(updatedList);
-      releaseImage(imageKey);
+      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedFaction(null);
     setShowDeleteFactionConfirm(false);
@@ -1248,7 +1279,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       image: editGodImage.trim(),
     };
 
-    const imgOpts = imageSaveOptions(setEditGodImage, selectedGod.image, updatedGod.image);
+    const imgOpts = imageSaveOptions(setEditGodImage, selectedGod.image, updatedGod.image, selectedGod.id);
     if (campaignId) {
       const isExisting = selectedGod.id && !selectedGod.id.startsWith('pan-') && !selectedGod.id.startsWith('god-');
       const payload = {
@@ -1285,13 +1316,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const handleDeleteGod = () => {
     if (!selectedGod) return;
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageKey = keyFromUrl(selectedGod.image);
+    const imageUrl = selectedGod.image;
+    const others = otherImageUrls(selectedGod.id);
     if (campaignId && selectedGod.id && !selectedGod.id.startsWith('pan-') && !selectedGod.id.startsWith('god-')) {
-      deleteLoreMutation.mutate(selectedGod.id, { onSuccess: () => releaseImage(imageKey) });
+      deleteLoreMutation.mutate(selectedGod.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
     } else {
       const updatedList = pantheon.filter((g) => g.id !== selectedGod.id);
       savePantheon(updatedList);
-      releaseImage(imageKey);
+      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedGod(null);
     setShowDeleteGodConfirm(false);
@@ -1329,14 +1361,15 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const handleDeletePhoto = () => {
     if (!photoToDelete) return;
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageKey = keyFromUrl(photoToDelete.url);
+    const imageUrl = photoToDelete.url;
+    const others = otherImageUrls(photoToDelete.id);
     if (photoToDelete.sourceType === 'photo' || (!photoToDelete.sourceType && !photoToDelete.id.startsWith('photo-'))) {
       if (campaignId && photoToDelete.id && !photoToDelete.id.startsWith('photo-')) {
-        deleteLoreMutation.mutate(photoToDelete.id, { onSuccess: () => releaseImage(imageKey) });
+        deleteLoreMutation.mutate(photoToDelete.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
       } else {
         const updatedList = localPhotos.filter((p) => p.id !== photoToDelete.id);
         savePhotos(updatedList);
-        releaseImage(imageKey);
+        releaseImageIfUnshared(imageUrl, others);
       }
     } else {
       toast.info(`Esta imagem pertence a ${photoToDelete.category} e deve ser gerenciada em seu respectivo card.`);

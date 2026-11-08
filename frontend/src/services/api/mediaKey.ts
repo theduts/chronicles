@@ -18,6 +18,20 @@ export function mediaKeyFromUrl(url: string | null | undefined, publicBaseUrl: s
   return STORAGE_KEY_PATTERN.test(key) ? key : null;
 }
 
+/**
+ * Decide se a key pode ser liberada: só quando se conhece TODAS as outras URLs de imagem em uso
+ * (`otherUrls` null = alguma fonte não está carregada = "não sei") e nenhuma delas aponta para a mesma key.
+ * Fail-safe: na dúvida não libera (melhor vazar cota que apagar imagem em uso).
+ */
+export function canReleaseKey(
+  key: string | null | undefined,
+  otherUrls: ReadonlyArray<string | null | undefined> | null,
+  keyOf: (url: string | null | undefined) => string | null,
+): boolean {
+  if (!key || otherUrls === null) return false;
+  return !otherUrls.some((url) => keyOf(url) === key);
+}
+
 /** Deduz a base pública a partir da resposta do upload (`url` = `<base>/<key>`). */
 export function publicBaseFromUpload(url: string | null | undefined, key: string | null | undefined): string | null {
   if (!url || !key) return null;
