@@ -128,6 +128,7 @@ class MediaCleanupJobTest {
                 mediaUploadAttemptRepository,
                 mediaAssetRepository,
                 mediaAssetService,
+                key -> false,
                 clock,
                 true
         );
@@ -164,5 +165,106 @@ class MediaCleanupJobTest {
         verify(fileStorageService, times(1)).remove(stalePendingAsset.getStorageKey());
         verify(fileStorageService, never()).remove(freshPendingAsset.getStorageKey());
         verify(fileStorageService, never()).remove(confirmedAsset.getStorageKey());
+    }
+
+    @Test
+    @DisplayName("Com pending-enabled=true: não remove PENDING antigo que o verificador de referências marca como em uso")
+    void cleanup_flagTrue_keepsStalePendingAssetWhenReferenced() {
+        Instant now = clock.instant();
+
+        MediaCleanupJob job = new MediaCleanupJob(
+                mediaUploadAttemptRepository,
+                mediaAssetRepository,
+                mediaAssetService,
+                key -> true,
+                clock,
+                true
+        );
+
+        MediaAsset stalePendingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), stalePendingAsset.getId()
+        );
+
+        job.cleanup();
+
+        assertThat(mediaAssetRepository.findById(stalePendingAsset.getId())).isPresent();
+        verify(fileStorageService, never()).remove(any());
+    }
+
+    @Test
+    @DisplayName("Com pending-enabled=true: falha ao remover um asset não impede a remoção dos demais")
+    void cleanup_flagTrue_continuesAfterSingleDeletionFailure() {
+        Instant now = clock.instant();
+
+        MediaAssetService failingFirst = mock(MediaAssetService.class);
+        MediaAsset first = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        MediaAsset second = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        for (MediaAsset a : new MediaAsset[]{first, second}) {
+            jdbcTemplate.update(
+                    "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                    Timestamp.from(now.minus(Duration.ofHours(25))), a.getId()
+            );
+        }
+        doAnswer(invocation -> {
+            MediaAsset target = invocation.getArgument(0);
+            if (target.getId().equals(first.getId())) {
+                throw new IllegalStateException("falha simulada");
+            }
+            mediaAssetService.deleteAssetAndObject(target);
+            return null;
+        }).when(failingFirst).deleteAssetAndObject(any());
+
+        MediaCleanupJob job = new MediaCleanupJob(
+                mediaUploadAttemptRepository,
+                mediaAssetRepository,
+                failingFirst,
+                key -> false,
+                clock,
+                true
+        );
+
+        job.cleanup();
+
+        assertThat(mediaAssetRepository.findById(first.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(second.getId())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("Com pending-enabled=true: exceção do verificador de referências não aborta a limpeza e o asset afetado é mantido")
+    void cleanup_flagTrue_checkerFailureKeepsAssetAndContinuesWithTheRest() {
+        Instant now = clock.instant();
+
+        MediaAsset first = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        MediaAsset second = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        for (MediaAsset a : new MediaAsset[]{first, second}) {
+            jdbcTemplate.update(
+                    "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                    Timestamp.from(now.minus(Duration.ofHours(25))), a.getId()
+            );
+        }
+
+        MediaCleanupJob job = new MediaCleanupJob(
+                mediaUploadAttemptRepository,
+                mediaAssetRepository,
+                mediaAssetService,
+                key -> {
+                    if (key.equals(first.getStorageKey())) {
+                        throw new IllegalStateException("verificador indisponível");
+                    }
+                    return false;
+                },
+                clock,
+                true
+        );
+
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> job.cleanup());
+
+        assertThat(mediaAssetRepository.findById(first.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(second.getId())).isEmpty();
+        verify(fileStorageService, never()).remove(first.getStorageKey());
+        verify(fileStorageService, times(1)).remove(second.getStorageKey());
     }
 }

@@ -418,4 +418,71 @@ class MediaReconciliationJobTest {
         verify(fileStorageService, never()).remove(anyString());
         assertThat(mediaAssetRepository.findById(oldAsset.getId())).isPresent();
     }
+
+    @Test
+    @DisplayName("Exceção do verificador de referências em um objeto órfão o mantém e não interrompe os demais")
+    void reconcile_checkerThrowsForOneOrphan_keepsItAndContinues() {
+        Instant now = clock.instant();
+        MediaAsset validAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), validAsset.getId()
+        );
+        StoredObject validObj = new StoredObject(validAsset.getStorageKey(), 100, now.minus(Duration.ofHours(25)));
+
+        String throwingKey = UUID.randomUUID() + ".png";
+        String succeedingKey = UUID.randomUUID() + ".jpg";
+        when(fileStorageService.list()).thenReturn(List.of(
+                validObj,
+                new StoredObject(throwingKey, 1024, now.minus(Duration.ofHours(25))),
+                new StoredObject(succeedingKey, 2048, now.minus(Duration.ofHours(25)))
+        ));
+
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(throwingKey)).thenThrow(new IllegalStateException("verificador indisponível"));
+        when(mockChecker.isReferenced(succeedingKey)).thenReturn(false);
+
+        MediaReconciliationJob job = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, false, true
+        );
+        job.reconcile();
+
+        verify(fileStorageService, never()).remove(throwingKey);
+        verify(fileStorageService, times(1)).remove(succeedingKey);
+    }
+
+    @Test
+    @DisplayName("Exceção do verificador de referências em um asset CONFIRMED o mantém e não interrompe os demais")
+    void reconcile_checkerThrowsForOneConfirmedAsset_keepsItAndContinues() {
+        Instant now = clock.instant();
+        MediaAsset first = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        MediaAsset second = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        for (MediaAsset a : new MediaAsset[]{first, second}) {
+            jdbcTemplate.update(
+                    "UPDATE media_assets SET status = 'CONFIRMED', created_at = ? WHERE id = ?",
+                    Timestamp.from(now.minus(Duration.ofHours(25))), a.getId()
+            );
+        }
+        when(fileStorageService.list()).thenReturn(List.of(
+                new StoredObject(first.getStorageKey(), 100, now.minus(Duration.ofHours(25))),
+                new StoredObject(second.getStorageKey(), 100, now.minus(Duration.ofHours(25)))
+        ));
+
+        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
+        when(mockChecker.isReferenced(first.getStorageKey())).thenThrow(new IllegalStateException("verificador indisponível"));
+        when(mockChecker.isReferenced(second.getStorageKey())).thenReturn(false);
+
+        MediaReconciliationJob job = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                mockChecker, clock, true
+        );
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> job.reconcile());
+
+        assertThat(mediaAssetRepository.findById(first.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(second.getId())).isEmpty();
+        verify(fileStorageService, never()).remove(first.getStorageKey());
+        verify(fileStorageService, times(1)).remove(second.getStorageKey());
+    }
 }

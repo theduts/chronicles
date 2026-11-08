@@ -144,13 +144,14 @@ public class MediaReconciliationJob {
 
             if (!excessiveOrphans) {
                 for (StoredObject obj : candidateOrphans) {
-                    if (!mediaReferenceChecker.isReferenced(obj.key())) {
-                        try {
+                    try {
+                        // Falha do verificador conta como "referenciado": não remove e segue para o próximo.
+                        if (!mediaReferenceChecker.isReferenced(obj.key())) {
                             fileStorageService.remove(obj.key());
                             orphanedObjectsRemoved++;
-                        } catch (Exception e) {
-                            log.warn("Falha ao remover objeto órfão {} do armazenamento; prosseguindo reconciliação", obj.key(), e);
                         }
+                    } catch (Exception e) {
+                        log.warn("Falha ao remover objeto órfão {} do armazenamento; prosseguindo reconciliação", obj.key(), e);
                     }
                 }
             }
@@ -169,13 +170,14 @@ public class MediaReconciliationJob {
                     log.warn("Falha ao remover linha sem arquivo para chave {}", asset.getStorageKey(), e);
                 }
             } else if (unreferencedEnabled && asset.getStatus() == MediaAssetStatus.CONFIRMED) {
-                if (!mediaReferenceChecker.isReferenced(asset.getStorageKey())) {
-                    try {
+                try {
+                    // Falha do verificador conta como "referenciado": não remove e segue para o próximo.
+                    if (!mediaReferenceChecker.isReferenced(asset.getStorageKey())) {
                         mediaAssetService.deleteAssetAndObject(asset);
                         unreferencedConfirmedRemoved++;
-                    } catch (Exception e) {
-                        log.warn("Falha ao remover asset confirmado sem referência para chave {}", asset.getStorageKey(), e);
                     }
+                } catch (Exception e) {
+                    log.warn("Falha ao remover asset confirmado sem referência para chave {}", asset.getStorageKey(), e);
                 }
             }
         }
