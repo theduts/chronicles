@@ -882,6 +882,8 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeletePersona = () => {
     if (!selectedPersona) return;
+    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
+    discardPendingUpload(setEditPersonaImage);
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
     const imageUrl = selectedPersona.image;
     const others = otherImageUrls(selectedPersona.id);
@@ -978,6 +980,8 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeleteMap = () => {
     if (!selectedMap) return;
+    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
+    discardPendingUpload(setEditMapUrl);
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
     const imageUrl = selectedMap.url;
     const others = otherImageUrls(selectedMap.id);
@@ -1106,6 +1110,8 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeleteGeo = () => {
     if (!selectedGeo) return;
+    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
+    discardPendingUpload(setEditGeoImage);
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
     const imageUrl = selectedGeo.image;
     const others = otherImageUrls(selectedGeo.id);
@@ -1202,6 +1208,8 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeleteFaction = () => {
     if (!selectedFaction) return;
+    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
+    discardPendingUpload(setEditFactionImage);
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
     const imageUrl = selectedFaction.image;
     const others = otherImageUrls(selectedFaction.id);
@@ -1315,6 +1323,8 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeleteGod = () => {
     if (!selectedGod) return;
+    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
+    discardPendingUpload(setEditGodImage);
     // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
     const imageUrl = selectedGod.image;
     const others = otherImageUrls(selectedGod.id);
