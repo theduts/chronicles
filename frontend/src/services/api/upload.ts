@@ -1,10 +1,13 @@
 import axios from 'axios';
 import { api } from '../api';
+import { mediaKeyFromUrl, publicBaseFromUpload } from './mediaKey';
 
 export interface UploadImageResult {
   key: string;
   url: string;
 }
+
+let learnedPublicBaseUrl: string | null = null;
 
 export async function uploadImage(file: File, campaignId?: string): Promise<UploadImageResult> {
   const formData = new FormData();
@@ -19,6 +22,9 @@ export async function uploadImage(file: File, campaignId?: string): Promise<Uplo
     },
   });
 
+  // Aprende a base pública do storage para reconhecer, nesta sessão, quais URLs guardadas são nossas.
+  learnedPublicBaseUrl = publicBaseFromUpload(response.data?.url, response.data?.key) ?? learnedPublicBaseUrl;
+
   return response.data;
 }
 
@@ -31,15 +37,16 @@ export function isDefinitiveReject(error: unknown): boolean {
   return axios.isAxiosError(error) && !!error.response;
 }
 
-// Espelha MediaAssetService.STORAGE_KEY_PATTERN: só URLs geradas pelo nosso upload viram key.
-const STORAGE_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg)$/;
+function configuredPublicBaseUrl(): string | null {
+  return learnedPublicBaseUrl || (import.meta.env?.VITE_MEDIA_PUBLIC_BASE_URL as string | undefined) || null;
+}
 
-/** Extrai a key do último segmento do path da URL pública; devolve null para links externos ou data URLs. */
+/**
+ * Key de uma URL que aponta para o NOSSO storage (mesma base do MediaUrlBuilder, `MEDIA_PUBLIC_BASE_URL` no backend).
+ * Links externos e a falta de base conhecida dão null: na dúvida o cliente não apaga nada (WR-03).
+ */
 export function keyFromUrl(url: string | null | undefined): string | null {
-  if (!url || url.startsWith('data:')) return null;
-  const path = url.split(/[?#]/)[0];
-  const segment = path.substring(path.lastIndexOf('/') + 1);
-  return STORAGE_KEY_PATTERN.test(segment) ? segment : null;
+  return mediaKeyFromUrl(url, configuredPublicBaseUrl());
 }
 
 /** Devolve a cota de uma imagem sem bloquear a UI; falhas são ignoradas (o servidor ainda reconcilia). */
