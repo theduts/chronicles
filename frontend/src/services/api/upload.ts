@@ -1,4 +1,3 @@
-import axios from 'axios';
 import { api } from '../api';
 import { mediaKeyFromUrl, publicBaseFromUpload } from './mediaKey';
 
@@ -32,10 +31,7 @@ export async function deleteImage(key: string): Promise<void> {
   await api.delete(`/uploads/images/${encodeURIComponent(key)}`);
 }
 
-/** Só uma resposta 4xx/5xx prova que o servidor recusou; timeout/queda de rede deixam o resultado ambíguo. */
-export function isDefinitiveReject(error: unknown): boolean {
-  return axios.isAxiosError(error) && !!error.response;
-}
+export { isDefinitiveReject } from './uploadErrors';
 
 function configuredPublicBaseUrl(): string | null {
   return learnedPublicBaseUrl || (import.meta.env?.VITE_MEDIA_PUBLIC_BASE_URL as string | undefined) || null;
