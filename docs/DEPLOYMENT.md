@@ -77,6 +77,7 @@ npm run dev
 | `MINIO_SECRET_KEY` | Sim | *Nenhum (definir via .env / env var)* | Secret Key do MinIO / bucket S3 (ex: `minioadmin` no compose local). |
 | `MINIO_BUCKET_NAME` | Não | `chronicles` | Nome do bucket para armazenamento de mídias. |
 | `VITE_API_URL` | Sim (no build) | `http://localhost:8080` | URL base do backend. **Bakeada no build do frontend** pelo Vite. |
+| `VITE_MEDIA_PUBLIC_BASE_URL` | Sim (no build) | *Nenhum* | Deve ser igual a `MEDIA_PUBLIC_BASE_URL` do backend. **Bakeada no build do frontend** pelo Vite; mudar exige rebuild. Sem ela, excluir/substituir imagem após recarregar a página não libera quota. |
 
 ### 3.1. Configuração de Armazenamento e Imagens (S3 / Supabase / MinIO)
 
@@ -124,8 +125,11 @@ Construção multi-stage (`node:22-alpine` -> `nginx:1.27-alpine` com fallback S
 > **Importante:** O Vite embute o valor de `VITE_API_URL` estaticamente no bundle JavaScript durante o comando `npm run build`. Portanto, passar essa variável em tempo de execução (`docker run -e`) não tem efeito. Se a URL da API mudar, o container deve ser rebuildado passando `--build-arg`:
 
 ```bash
+# VITE_MEDIA_PUBLIC_BASE_URL deve ser igual a MEDIA_PUBLIC_BASE_URL do backend; é embutida em build time (Vite),
+# então mudar exige rebuild.
 docker build \
   --build-arg VITE_API_URL="http://localhost:8080" \
+  --build-arg VITE_MEDIA_PUBLIC_BASE_URL="http://localhost:9000/chronicles" \
   -t chronicles-frontend:uat \
   ./frontend
 ```

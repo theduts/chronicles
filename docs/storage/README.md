@@ -65,6 +65,18 @@ MEDIA_QUOTA_CAMPAIGN_BYTES=104857600
 MEDIA_MAX_CONCURRENT_DECODES=2
 ```
 
+### Passo 4: Configurar a base pública no build do Frontend
+
+O frontend só reconhece quais URLs salvas apontam para o nosso storage (e portanto pode liberar a quota ao excluir/substituir uma imagem) se conhecer a base pública:
+
+```bash
+VITE_MEDIA_PUBLIC_BASE_URL=https://<seu-projeto>.supabase.co/storage/v1/object/public/chronicles
+```
+
+- Deve ser **igual** a `MEDIA_PUBLIC_BASE_URL` do backend.
+- É embutida em build time pelo Vite: no Docker, passe `--build-arg VITE_MEDIA_PUBLIC_BASE_URL=...` (ver `docs/DEPLOYMENT.md`); mudar exige rebuild.
+- **Se omitida:** a base só é aprendida a partir de um upload feito na sessão atual. Após recarregar a página, `keyFromUrl` retorna `null` e excluir ou substituir uma imagem já salva **não libera quota** (o usuário continua vendo "Remova imagens para liberar espaço").
+
 ---
 
 ## 4. Roteiro manual FR-IMG-09
