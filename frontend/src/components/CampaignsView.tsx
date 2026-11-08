@@ -138,7 +138,7 @@ export default function CampaignsView({
   const [uploadedIlustracaoUrl, setUploadedIlustracaoUrl] = useState<string | null>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
   // Key do upload da edição ainda não persistido; é a que precisa ser devolvida se o usuário cancelar (WR-01).
-  // Fica nula depois de uma falha ambígua no update ("pendente ambíguo"): nesse estado nunca é apagada pelo cliente.
+  // Fica nula assim que o save dispara o PUT (que passa a ser o dono da key): daí em diante cancelar/fechar nunca a apaga.
   const pendingIlustracaoKeyRef = useRef<string | null>(null);
   const discardPendingIlustracao = () => {
     const key = pendingIlustracaoKeyRef.current;
@@ -558,10 +558,10 @@ export default function CampaignsView({
 
     const campaignId = selectedCampaign.id;
     const previousKey = keyFromUrl(selectedCampaign.ilustracao);
+    // O save assume a posse da key: a partir daqui fechar/cancelar o modal não pode mais liberá-la (WR-01).
     const pendingKey = pendingIlustracaoKeyRef.current;
+    pendingIlustracaoKeyRef.current = null;
     const applyLocalUpdate = () => {
-      // Salvo: a imagem nova deixa de ser "pendente" e o modal pode fechar sem apagá-la.
-      pendingIlustracaoKeyRef.current = null;
       setCampaigns(prev => prev.map(c => {
         if (c.id === campaignId) {
           return {
@@ -592,15 +592,11 @@ export default function CampaignsView({
           },
           onError: (error) => {
             showManagementErrorToast(error);
+            // Falha ambígua (timeout/5xx/queda): o PUT pode ter sido aplicado e a campanha já apontar para esta imagem.
+            // Mantém o cache da URL para tentar de novo e não libera a key; se ficar órfã, quem limpa é a reconciliação do servidor.
             if (pendingKey && isDefinitiveReject(error)) {
-              pendingIlustracaoKeyRef.current = null;
               setUploadedIlustracaoUrl(null);
               releaseImage(pendingKey);
-            } else if (pendingKey) {
-              // Falha ambígua (timeout/queda): o PUT pode ter sido aplicado e a campanha já apontar para esta imagem.
-              // Mantém o cache da URL para tentar de novo, mas a key deixa de ser "pendente": cancelar, reabrir ou
-              // trocar o arquivo não a apaga mais. Se ficar órfã, quem limpa é a reconciliação do servidor.
-              pendingIlustracaoKeyRef.current = null;
             }
           },
         },
@@ -970,7 +966,7 @@ export default function CampaignsView({
       {/* MODAL: Visualizar / Editar Campanha */}
       <Modal
         isOpen={!!selectedCampaign}
-        onClose={handleCloseEdit}
+        onClose={updateCampaignMutation.isPending ? () => undefined : handleCloseEdit}
         title={user.role === 'dm' ? 'Editar Campanha' : 'Detalhes da Campanha'}
         icon={<BookOpen className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
