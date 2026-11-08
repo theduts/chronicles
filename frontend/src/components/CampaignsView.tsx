@@ -4,7 +4,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
-import { deleteImage, isDefinitiveReject, uploadImage } from '../services/api/upload';
+import { deleteImage, isDefinitiveReject, keyFromUrl, releaseImage, uploadImage } from '../services/api/upload';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
 import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw, Mail, UserMinus, Loader2 } from 'lucide-react';
 import { Campaign } from '../types';
@@ -137,6 +137,13 @@ export default function CampaignsView({
   const [editCampIlustracaoFile, setEditCampIlustracaoFile] = useState<File | null>(null);
   const [uploadedIlustracaoUrl, setUploadedIlustracaoUrl] = useState<string | null>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
+  // Key do upload da edição ainda não persistido; é a que precisa ser devolvida se o usuário cancelar (WR-01).
+  const pendingIlustracaoKeyRef = useRef<string | null>(null);
+  const discardPendingIlustracao = () => {
+    const key = pendingIlustracaoKeyRef.current;
+    pendingIlustracaoKeyRef.current = null;
+    releaseImage(key);
+  };
 
   // Limpa o object URL da edição quando ele muda ou no desmonte (WR-02)
   useEffect(() => {
@@ -148,6 +155,7 @@ export default function CampaignsView({
   }, [editCampIlustracaoBase64]);
 
   const handleCloseEdit = () => {
+    discardPendingIlustracao();
     if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
       URL.revokeObjectURL(editCampIlustracaoBase64);
     }
@@ -167,6 +175,7 @@ export default function CampaignsView({
         if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
           URL.revokeObjectURL(editCampIlustracaoBase64);
         }
+        discardPendingIlustracao();
         setEditCampIlustracaoFile(file);
         setUploadedIlustracaoUrl(null);
         setEditCampIlustracaoBase64(URL.createObjectURL(file));
@@ -488,6 +497,7 @@ export default function CampaignsView({
     setEditCampUniverse(camp.universo || 'Medieval');
     setEditCampLore(camp.lore || '');
     setEditCampIlustracaoFile(null);
+    discardPendingIlustracao();
     setUploadedIlustracaoUrl(null);
     if (camp.ilustracao) {
       if (camp.ilustracao.startsWith('http') || camp.ilustracao.startsWith('/')) {
@@ -525,6 +535,7 @@ export default function CampaignsView({
         setIsUploadingIllustration(true);
         const res = await uploadImage(editCampIlustracaoFile, selectedCampaign.id);
         ilustracao = res.url;
+        pendingIlustracaoKeyRef.current = res.key || keyFromUrl(res.url);
         setUploadedIlustracaoUrl(res.url);
       } catch (err) {
         showApiErrorToast(err);
@@ -545,7 +556,11 @@ export default function CampaignsView({
     };
 
     const campaignId = selectedCampaign.id;
+    const previousKey = keyFromUrl(selectedCampaign.ilustracao);
+    const pendingKey = pendingIlustracaoKeyRef.current;
     const applyLocalUpdate = () => {
+      // Salvo: a imagem nova deixa de ser "pendente" e o modal pode fechar sem apagá-la.
+      pendingIlustracaoKeyRef.current = null;
       setCampaigns(prev => prev.map(c => {
         if (c.id === campaignId) {
           return {
@@ -566,7 +581,24 @@ export default function CampaignsView({
       // A tela só muda depois que o servidor aceita; em falha o modal fica aberto com o que foi digitado (WR-09).
       updateCampaignMutation.mutate(
         { id: campaignId, payload },
-        { onSuccess: applyLocalUpdate, onError: showManagementErrorToast },
+        {
+          onSuccess: () => {
+            applyLocalUpdate();
+            // Só agora o servidor confirmou o novo vínculo; a imagem antiga e um upload que não foi usado podem sair.
+            const savedKey = keyFromUrl(ilustracao);
+            if (previousKey && previousKey !== savedKey) releaseImage(previousKey);
+            if (pendingKey && pendingKey !== savedKey) releaseImage(pendingKey);
+          },
+          onError: (error) => {
+            showManagementErrorToast(error);
+            // Em timeout/queda o PUT pode ter sido aplicado: mantém a imagem e o cache da URL para tentar de novo.
+            if (pendingKey && isDefinitiveReject(error)) {
+              pendingIlustracaoKeyRef.current = null;
+              setUploadedIlustracaoUrl(null);
+              releaseImage(pendingKey);
+            }
+          },
+        },
       );
     } else {
       applyLocalUpdate();

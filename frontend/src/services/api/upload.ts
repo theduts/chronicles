@@ -30,3 +30,21 @@ export async function deleteImage(key: string): Promise<void> {
 export function isDefinitiveReject(error: unknown): boolean {
   return axios.isAxiosError(error) && !!error.response;
 }
+
+// Espelha MediaAssetService.STORAGE_KEY_PATTERN: só URLs geradas pelo nosso upload viram key.
+const STORAGE_KEY_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg)$/;
+
+/** Extrai a key do último segmento do path da URL pública; devolve null para links externos ou data URLs. */
+export function keyFromUrl(url: string | null | undefined): string | null {
+  if (!url || url.startsWith('data:')) return null;
+  const path = url.split(/[?#]/)[0];
+  const segment = path.substring(path.lastIndexOf('/') + 1);
+  return STORAGE_KEY_PATTERN.test(segment) ? segment : null;
+}
+
+/** Devolve a cota de uma imagem sem bloquear a UI; falhas são ignoradas (o servidor ainda reconcilia). */
+export function releaseImage(key: string | null | undefined): void {
+  if (key) {
+    deleteImage(key).catch(() => undefined);
+  }
+}

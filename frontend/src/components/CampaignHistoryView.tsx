@@ -49,7 +49,7 @@ import { useCampaignNpcs } from '../hooks/useNpcMutations';
 import { toRoman, formatDisplayDate } from './ChroniclesView';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
-import { uploadImage } from '../services/api/upload';
+import { isDefinitiveReject, keyFromUrl, releaseImage, uploadImage } from '../services/api/upload';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
 
 interface CampaignHistoryViewProps {
@@ -582,10 +582,37 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [editGeoImage, setEditGeoImage] = useState('');
 
   // Helper for generic file upload
+  // Uploads ainda não persistidos, por campo (a identidade do setter é o campo). Só a key pendente pode ser apagada
+  // ao cancelar; a imagem antiga só sai depois que o servidor confirma o novo vínculo (WR-01).
+  const pendingUploads = useRef(new Map<(url: string) => void, string>());
+  const discardPendingUpload = (slot: (url: string) => void) => {
+    releaseImage(pendingUploads.current.get(slot));
+    pendingUploads.current.delete(slot);
+  };
+  const imageSaveOptions = (slot: (url: string) => void, oldUrl: string | undefined, newUrl: string | undefined) => {
+    const pendingKey = pendingUploads.current.get(slot);
+    pendingUploads.current.delete(slot);
+    const oldKey = keyFromUrl(oldUrl);
+    const newKey = keyFromUrl(newUrl);
+    return {
+      onSuccess: () => {
+        if (oldKey && oldKey !== newKey) releaseImage(oldKey);
+        if (pendingKey && pendingKey !== newKey) releaseImage(pendingKey);
+      },
+      // Em timeout/queda o servidor pode ter aplicado o vínculo: só uma recusa definitiva libera a imagem nova.
+      onError: (error: unknown) => {
+        if (pendingKey && isDefinitiveReject(error)) releaseImage(pendingKey);
+      },
+    };
+  };
+
   const handleGenericFileUpload = async (file: File, onUrl: (url: string) => void): Promise<boolean> => {
     try {
       const res = await uploadImage(file, campaignId);
       if (res && res.url) {
+        discardPendingUpload(onUrl);
+        const key = res.key || keyFromUrl(res.url);
+        if (key) pendingUploads.current.set(onUrl, key);
         onUrl(res.url);
         toast.success('Imagem enviada com sucesso!');
         return true;
@@ -796,6 +823,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       description: editPersonaDescription.trim(),
     };
 
+    const imgOpts = imageSaveOptions(setEditPersonaImage, selectedPersona.image, updatedPersonaItem.image);
     if (campaignId) {
       const isExisting = selectedPersona.id && !selectedPersona.id.startsWith('per-');
       const payload = {
@@ -810,9 +838,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         },
       };
       if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedPersona.id, payload });
+        updateLoreMutation.mutate({ loreId: selectedPersona.id, payload }, imgOpts);
       } else {
-        createLoreMutation.mutate(payload);
+        createLoreMutation.mutate(payload, imgOpts);
       }
     } else {
       const exists = personas.some((p) => p.id === selectedPersona.id);
@@ -820,6 +848,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? personas.map((p) => (p.id === selectedPersona.id ? updatedPersonaItem : p))
         : [...personas, updatedPersonaItem];
       savePersonas(updatedList);
+      imgOpts.onSuccess();
     }
     setSelectedPersona(null);
   };
@@ -886,6 +915,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       description: editMapDescription.trim(),
     };
 
+    const imgOpts = imageSaveOptions(setEditMapUrl, selectedMap.url, updatedMapItem.url);
     if (campaignId) {
       const isExisting = selectedMap.id && !selectedMap.id.startsWith('map-');
       const payload = {
@@ -900,9 +930,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         },
       };
       if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedMap.id, payload });
+        updateLoreMutation.mutate({ loreId: selectedMap.id, payload }, imgOpts);
       } else {
-        createLoreMutation.mutate(payload);
+        createLoreMutation.mutate(payload, imgOpts);
       }
     } else {
       const exists = maps.some((m) => m.id === selectedMap.id);
@@ -910,6 +940,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? maps.map((m) => (m.id === selectedMap.id ? updatedMapItem : m))
         : [...maps, updatedMapItem];
       saveMaps(updatedList);
+      imgOpts.onSuccess();
     }
     setSelectedMap(null);
   };
@@ -1005,6 +1036,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       image: editGeoImage.trim(),
     };
 
+    const imgOpts = imageSaveOptions(setEditGeoImage, selectedGeo.image, updatedGeo.image);
     if (campaignId) {
       const isExisting = selectedGeo.id && !selectedGeo.id.startsWith('geo-');
       const payload = {
@@ -1022,9 +1054,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         },
       };
       if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedGeo.id, payload });
+        updateLoreMutation.mutate({ loreId: selectedGeo.id, payload }, imgOpts);
       } else {
-        createLoreMutation.mutate(payload);
+        createLoreMutation.mutate(payload, imgOpts);
       }
     } else {
       const exists = geo.some((g) => g.id === selectedGeo.id);
@@ -1032,6 +1064,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? geo.map((g) => (g.id === selectedGeo.id ? updatedGeo : g))
         : [...geo, updatedGeo];
       saveGeo(updatedList);
+      imgOpts.onSuccess();
     }
     setSelectedGeo(null);
   };
@@ -1094,6 +1127,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       image: editFactionImage.trim(),
     };
 
+    const imgOpts = imageSaveOptions(setEditFactionImage, selectedFaction.image, updatedFaction.image);
     if (campaignId) {
       const isExisting = selectedFaction.id && !selectedFaction.id.startsWith('fac-');
       const payload = {
@@ -1112,9 +1146,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         },
       };
       if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedFaction.id, payload });
+        updateLoreMutation.mutate({ loreId: selectedFaction.id, payload }, imgOpts);
       } else {
-        createLoreMutation.mutate(payload);
+        createLoreMutation.mutate(payload, imgOpts);
       }
     } else {
       const exists = factions.some((f) => f.id === selectedFaction.id);
@@ -1122,6 +1156,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? factions.map((f) => (f.id === selectedFaction.id ? updatedFaction : f))
         : [...factions, updatedFaction];
       saveFactions(updatedList);
+      imgOpts.onSuccess();
     }
     setSelectedFaction(null);
   };
@@ -1201,6 +1236,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       image: editGodImage.trim(),
     };
 
+    const imgOpts = imageSaveOptions(setEditGodImage, selectedGod.image, updatedGod.image);
     if (campaignId) {
       const isExisting = selectedGod.id && !selectedGod.id.startsWith('pan-') && !selectedGod.id.startsWith('god-');
       const payload = {
@@ -1219,9 +1255,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         },
       };
       if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedGod.id, payload });
+        updateLoreMutation.mutate({ loreId: selectedGod.id, payload }, imgOpts);
       } else {
-        createLoreMutation.mutate(payload);
+        createLoreMutation.mutate(payload, imgOpts);
       }
     } else {
       const exists = pantheon.some((g) => g.id === selectedGod.id);
@@ -1229,6 +1265,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? pantheon.map((g) => (g.id === selectedGod.id ? updatedGod : g))
         : [...pantheon, updatedGod];
       savePantheon(updatedList);
+      imgOpts.onSuccess();
     }
     setSelectedGod(null);
   };
@@ -1332,6 +1369,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       description: newPhotoDesc.trim() || '',
       date: 'Ato Ativo',
     };
+    const imgOpts = imageSaveOptions(setNewPhotoUrl, undefined, item.url);
     if (campaignId) {
       createLoreMutation.mutate({
         category: 'galeria',
@@ -1343,9 +1381,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
           category: item.category,
           date: item.date,
         },
-      });
+      }, imgOpts);
     } else {
       savePhotos([item, ...photos]);
+      imgOpts.onSuccess();
       toast.success('Imagem adicionada à galeria!');
     }
     setShowAddPhotoModal(false);
@@ -2078,7 +2117,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       {/* Deity Detail / Edit Modal */}
       <Modal
         isOpen={!!selectedGod}
-        onClose={() => setSelectedGod(null)}
+        onClose={() => {
+          discardPendingUpload(setEditGodImage);
+          setSelectedGod(null);
+        }}
         title={
           isDmUser
             ? pantheon.some((g) => g.id === selectedGod?.id)
@@ -2401,7 +2443,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       {/* Faction Detail / Edit Modal */}
       <Modal
         isOpen={!!selectedFaction}
-        onClose={() => setSelectedFaction(null)}
+        onClose={() => {
+          discardPendingUpload(setEditFactionImage);
+          setSelectedFaction(null);
+        }}
         title={
           isDmUser
             ? factions.some((f) => f.id === selectedFaction?.id)
@@ -2698,7 +2743,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       {/* Geography Detail / Edit Modal */}
       <Modal
         isOpen={!!selectedGeo}
-        onClose={() => setSelectedGeo(null)}
+        onClose={() => {
+          discardPendingUpload(setEditGeoImage);
+          setSelectedGeo(null);
+        }}
         title={
           isDmUser
             ? geo.some((g) => g.id === selectedGeo?.id)
@@ -2942,7 +2990,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       {/* Map Detail / Edit Modal */}
       <Modal
         isOpen={!!selectedMap}
-        onClose={() => setSelectedMap(null)}
+        onClose={() => {
+          discardPendingUpload(setEditMapUrl);
+          setSelectedMap(null);
+        }}
         hideHeader={!isDmUser}
         title={
           isDmUser
@@ -3310,7 +3361,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       {/* Add Photo Modal */}
       <Modal
         isOpen={showAddPhotoModal}
-        onClose={() => setShowAddPhotoModal(false)}
+        onClose={() => {
+          discardPendingUpload(setNewPhotoUrl);
+          setShowAddPhotoModal(false);
+        }}
         title="Adicionar Imagem"
         icon={<ImageIcon className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
@@ -3371,7 +3425,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                 />
                 <button
                   type="button"
-                  onClick={() => setNewPhotoUrl('')}
+                  onClick={() => {
+                    discardPendingUpload(setNewPhotoUrl);
+                    setNewPhotoUrl('');
+                  }}
                   className="absolute top-2 right-2 bg-black/80 hover:bg-red-950 text-white/80 hover:text-red-400 p-1.5 rounded-none text-xs border border-white/20 transition-all cursor-pointer"
                   title="Remover imagem"
                 >
@@ -3494,7 +3551,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       {/* Persona Detail / Edit Modal */}
       <Modal
         isOpen={!!selectedPersona}
-        onClose={() => setSelectedPersona(null)}
+        onClose={() => {
+          discardPendingUpload(setEditPersonaImage);
+          setSelectedPersona(null);
+        }}
         title={
           isDmUser
             ? personas.some((p) => p.id === selectedPersona?.id)
