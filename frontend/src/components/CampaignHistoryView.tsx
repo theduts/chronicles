@@ -855,11 +855,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeletePersona = () => {
     if (!selectedPersona) return;
+    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
+    const imageKey = keyFromUrl(selectedPersona.image);
     if (campaignId && selectedPersona.id && !selectedPersona.id.startsWith('per-')) {
-      deleteLoreMutation.mutate(selectedPersona.id);
+      deleteLoreMutation.mutate(selectedPersona.id, { onSuccess: () => releaseImage(imageKey) });
     } else {
       const updatedList = personas.filter((p) => p.id !== selectedPersona.id);
       savePersonas(updatedList);
+      releaseImage(imageKey);
     }
     setSelectedPersona(null);
     setShowDeletePersonaConfirm(false);
@@ -947,11 +950,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeleteMap = () => {
     if (!selectedMap) return;
+    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
+    const imageKey = keyFromUrl(selectedMap.url);
     if (campaignId && selectedMap.id && !selectedMap.id.startsWith('map-')) {
-      deleteLoreMutation.mutate(selectedMap.id);
+      deleteLoreMutation.mutate(selectedMap.id, { onSuccess: () => releaseImage(imageKey) });
     } else {
       const updatedList = maps.filter((m) => m.id !== selectedMap.id);
       saveMaps(updatedList);
+      releaseImage(imageKey);
     }
     setSelectedMap(null);
     setShowDeleteMapConfirm(false);
@@ -1071,11 +1077,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeleteGeo = () => {
     if (!selectedGeo) return;
+    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
+    const imageKey = keyFromUrl(selectedGeo.image);
     if (campaignId && selectedGeo.id && !selectedGeo.id.startsWith('geo-')) {
-      deleteLoreMutation.mutate(selectedGeo.id);
+      deleteLoreMutation.mutate(selectedGeo.id, { onSuccess: () => releaseImage(imageKey) });
     } else {
       const updatedList = geo.filter((g) => g.id !== selectedGeo.id);
       saveGeo(updatedList);
+      releaseImage(imageKey);
     }
     setSelectedGeo(null);
     setShowDeleteGeoConfirm(false);
@@ -1163,11 +1172,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeleteFaction = () => {
     if (!selectedFaction) return;
+    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
+    const imageKey = keyFromUrl(selectedFaction.image);
     if (campaignId && selectedFaction.id && !selectedFaction.id.startsWith('fac-')) {
-      deleteLoreMutation.mutate(selectedFaction.id);
+      deleteLoreMutation.mutate(selectedFaction.id, { onSuccess: () => releaseImage(imageKey) });
     } else {
       const updatedList = factions.filter((f) => f.id !== selectedFaction.id);
       saveFactions(updatedList);
+      releaseImage(imageKey);
     }
     setSelectedFaction(null);
     setShowDeleteFactionConfirm(false);
@@ -1272,11 +1284,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeleteGod = () => {
     if (!selectedGod) return;
+    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
+    const imageKey = keyFromUrl(selectedGod.image);
     if (campaignId && selectedGod.id && !selectedGod.id.startsWith('pan-') && !selectedGod.id.startsWith('god-')) {
-      deleteLoreMutation.mutate(selectedGod.id);
+      deleteLoreMutation.mutate(selectedGod.id, { onSuccess: () => releaseImage(imageKey) });
     } else {
       const updatedList = pantheon.filter((g) => g.id !== selectedGod.id);
       savePantheon(updatedList);
+      releaseImage(imageKey);
     }
     setSelectedGod(null);
     setShowDeleteGodConfirm(false);
@@ -1313,12 +1328,15 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeletePhoto = () => {
     if (!photoToDelete) return;
+    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
+    const imageKey = keyFromUrl(photoToDelete.url);
     if (photoToDelete.sourceType === 'photo' || (!photoToDelete.sourceType && !photoToDelete.id.startsWith('photo-'))) {
       if (campaignId && photoToDelete.id && !photoToDelete.id.startsWith('photo-')) {
-        deleteLoreMutation.mutate(photoToDelete.id);
+        deleteLoreMutation.mutate(photoToDelete.id, { onSuccess: () => releaseImage(imageKey) });
       } else {
         const updatedList = localPhotos.filter((p) => p.id !== photoToDelete.id);
         savePhotos(updatedList);
+        releaseImage(imageKey);
       }
     } else {
       toast.info(`Esta imagem pertence a ${photoToDelete.category} e deve ser gerenciada em seu respectivo card.`);
