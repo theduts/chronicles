@@ -138,6 +138,7 @@ export default function CampaignsView({
   const [uploadedIlustracaoUrl, setUploadedIlustracaoUrl] = useState<string | null>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
   // Key do upload da edição ainda não persistido; é a que precisa ser devolvida se o usuário cancelar (WR-01).
+  // Fica nula depois de uma falha ambígua no update ("pendente ambíguo"): nesse estado nunca é apagada pelo cliente.
   const pendingIlustracaoKeyRef = useRef<string | null>(null);
   const discardPendingIlustracao = () => {
     const key = pendingIlustracaoKeyRef.current;
@@ -591,11 +592,15 @@ export default function CampaignsView({
           },
           onError: (error) => {
             showManagementErrorToast(error);
-            // Em timeout/queda o PUT pode ter sido aplicado: mantém a imagem e o cache da URL para tentar de novo.
             if (pendingKey && isDefinitiveReject(error)) {
               pendingIlustracaoKeyRef.current = null;
               setUploadedIlustracaoUrl(null);
               releaseImage(pendingKey);
+            } else if (pendingKey) {
+              // Falha ambígua (timeout/queda): o PUT pode ter sido aplicado e a campanha já apontar para esta imagem.
+              // Mantém o cache da URL para tentar de novo, mas a key deixa de ser "pendente": cancelar, reabrir ou
+              // trocar o arquivo não a apaga mais. Se ficar órfã, quem limpa é a reconciliação do servidor.
+              pendingIlustracaoKeyRef.current = null;
             }
           },
         },
