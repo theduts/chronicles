@@ -140,18 +140,6 @@ export default function CampaignsView({
   const [editCampIlustracaoFile, setEditCampIlustracaoFile] = useState<File | null>(null);
   const [uploadedIlustracaoUrl, setUploadedIlustracaoUrl] = useState<string | null>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
-  // Key do upload da edição ainda não persistido; é a que precisa ser devolvida se o usuário cancelar (WR-01).
-  // Fica nula assim que o save dispara o PUT (que passa a ser o dono da key): daí em diante cancelar/fechar nunca a apaga.
-  const pendingIlustracaoKeyRef = useRef<string | null>(null);
-  // Upload cujo PUT falhou de forma ambígua (timeout/5xx/queda): pode estar vinculado à campanha ou não.
-  // Cancelar/fechar nunca o libera; só um save confirmado (onSuccess) ou uma rejeição definitiva o resolve.
-  const ambiguousIlustracaoRef = useRef<{ campaignId: string; url: string } | null>(null);
-  const discardPendingIlustracao = () => {
-    const key = pendingIlustracaoKeyRef.current;
-    pendingIlustracaoKeyRef.current = null;
-    releaseImage(key);
-  };
-
   // Limpa o object URL da edição quando ele muda ou no desmonte (WR-02)
   useEffect(() => {
     return () => {
@@ -162,7 +150,6 @@ export default function CampaignsView({
   }, [editCampIlustracaoBase64]);
 
   const handleCloseEdit = () => {
-    discardPendingIlustracao();
     if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
       URL.revokeObjectURL(editCampIlustracaoBase64);
     }
@@ -182,7 +169,6 @@ export default function CampaignsView({
         if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
           URL.revokeObjectURL(editCampIlustracaoBase64);
         }
-        discardPendingIlustracao();
         setEditCampIlustracaoFile(file);
         setUploadedIlustracaoUrl(null);
         setEditCampIlustracaoBase64(URL.createObjectURL(file));
@@ -510,7 +496,6 @@ export default function CampaignsView({
     setEditCampUniverse(camp.universo || 'Medieval');
     setEditCampLore(camp.lore || '');
     setEditCampIlustracaoFile(null);
-    discardPendingIlustracao();
     setUploadedIlustracaoUrl(null);
     if (camp.ilustracao) {
       if (camp.ilustracao.startsWith('http') || camp.ilustracao.startsWith('/')) {
@@ -534,13 +519,12 @@ export default function CampaignsView({
     if (updateCampaignMutation.isPending || isUploadingIllustration || !selectedCampaign || !editCampName.trim()) return;
 
     let ilustracao = selectedCampaign.ilustracao;
-    let uploadedUsedUrl: string | null = null;
+    let freshUploadKey: string | null = null;
 
     if (editCampIlustracaoType === 'link') {
       ilustracao = editCampIlustracaoLink.trim();
     } else if (uploadedIlustracaoUrl) {
       ilustracao = uploadedIlustracaoUrl;
-      uploadedUsedUrl = uploadedIlustracaoUrl;
     } else if (editCampIlustracaoFile) {
       if (selectedCampaign.id.startsWith('camp_')) {
         toast.error('Campanhas locais ainda não sincronizadas não suportam upload de imagens para o servidor. Use um link público.');
@@ -550,8 +534,7 @@ export default function CampaignsView({
         setIsUploadingIllustration(true);
         const res = await uploadImage(editCampIlustracaoFile, selectedCampaign.id);
         ilustracao = res.url;
-        uploadedUsedUrl = res.url;
-        pendingIlustracaoKeyRef.current = res.key || keyFromUrl(res.url);
+        freshUploadKey = res.key || keyFromUrl(res.url);
         setUploadedIlustracaoUrl(res.url);
       } catch (err) {
         showApiErrorToast(err);
@@ -583,11 +566,6 @@ export default function CampaignsView({
           ...editingNpcs.flatMap((n) => [n.portraitUrl, n.image]),
         ]
       : null;
-    // O save assume a posse da key: a partir daqui fechar/cancelar o modal não pode mais liberá-la (WR-01).
-    const pendingKey = pendingIlustracaoKeyRef.current;
-    pendingIlustracaoKeyRef.current = null;
-    const ambiguous = ambiguousIlustracaoRef.current;
-    const ambiguousUrl = ambiguous && ambiguous.campaignId === campaignId ? ambiguous.url : null;
     const applyLocalUpdate = () => {
       setCampaigns(prev => prev.map(c => {
         if (c.id === campaignId) {
@@ -612,27 +590,19 @@ export default function CampaignsView({
         {
           onSuccess: () => {
             applyLocalUpdate();
-            // Só agora o servidor confirmou o novo vínculo; a imagem antiga e um upload que não foi usado podem sair.
+            // Só agora o servidor confirmou o novo vínculo; a imagem antiga pode sair.
             const savedKey = keyFromUrl(ilustracao);
             if (previousKey && previousKey !== savedKey) releaseImageIfUnshared(previousUrl, otherUrls);
-            if (pendingKey && pendingKey !== savedKey) releaseImage(pendingKey);
-            // Um upload de tentativa ambígua anterior que não é o vínculo confirmado agora está órfão.
-            if (ambiguousUrl && keyFromUrl(ambiguousUrl) !== savedKey) releaseImageIfUnshared(ambiguousUrl, otherUrls);
-            ambiguousIlustracaoRef.current = null;
           },
           onError: (error) => {
             showManagementErrorToast(error);
-            // Falha ambígua (timeout/5xx/queda): o PUT pode ter sido aplicado e a campanha já apontar para esta imagem.
-            // Mantém o cache da URL para tentar de novo e registra a key como ambígua (cancelar não a libera);
-            // ela é resolvida por um save confirmado ou por uma rejeição definitiva numa nova tentativa.
-            if (uploadedUsedUrl) {
-              if (isDefinitiveReject(error)) {
-                setUploadedIlustracaoUrl(null);
-                releaseImage(keyFromUrl(uploadedUsedUrl));
-                if (ambiguousIlustracaoRef.current?.url === uploadedUsedUrl) ambiguousIlustracaoRef.current = null;
-              } else {
-                ambiguousIlustracaoRef.current = { campaignId, url: uploadedUsedUrl };
-              }
+            // Falha ambígua (timeout/5xx/queda): o PUT pode ter sido aplicado e a campanha já apontar para a imagem enviada.
+            // Mantém o cache da URL para tentar de novo e nunca a libera (prefere vazar cota a apagar imagem em uso).
+            // Só uma rejeição definitiva do PUT logo após o upload deste mesmo save prova que a imagem nunca foi vinculada;
+            // num retry (freshUploadKey nulo) um 4xx não diz nada sobre a tentativa anterior.
+            if (freshUploadKey && isDefinitiveReject(error)) {
+              setUploadedIlustracaoUrl(null);
+              releaseImage(freshUploadKey);
             }
           },
         },
@@ -1002,7 +972,7 @@ export default function CampaignsView({
       {/* MODAL: Visualizar / Editar Campanha */}
       <Modal
         isOpen={!!selectedCampaign}
-        onClose={updateCampaignMutation.isPending ? () => undefined : handleCloseEdit}
+        onClose={updateCampaignMutation.isPending || isUploadingIllustration ? () => undefined : handleCloseEdit}
         title={user.role === 'dm' ? 'Editar Campanha' : 'Detalhes da Campanha'}
         icon={<BookOpen className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
