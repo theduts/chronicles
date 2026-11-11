@@ -981,7 +981,7 @@ export default function CampaignsView({
       {/* MODAL: Visualizar / Editar Campanha */}
       <Modal
         isOpen={!!selectedCampaign}
-        onClose={updateCampaignMutation.isPending || isUploadingIllustration ? () => undefined : handleCloseEdit}
+        onClose={isSavingCampaign ? () => undefined : handleCloseEdit}
         title={user.role === 'dm' ? 'Editar Campanha' : 'Detalhes da Campanha'}
         icon={<BookOpen className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
@@ -998,7 +998,7 @@ export default function CampaignsView({
               />
               <SaveButton
                 type="submit"
-                disabled={updateCampaignMutation.isPending || isUploadingIllustration}
+                disabled={isSavingCampaign}
                 label="Salvar"
                 variant="primary-ghost"
               />
@@ -1006,7 +1006,7 @@ export default function CampaignsView({
           ) : undefined
         }
       >
-        <div className="space-y-4 font-sans text-xs">
+        <fieldset disabled={isSavingCampaign} className="space-y-4 font-sans text-xs min-w-0 border-0 p-0 m-0">
           <div>
             <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
               Nome da Campanha <span className="text-primary">*</span>
@@ -1078,7 +1078,7 @@ export default function CampaignsView({
                   type="button"
                   onClick={() => setEditCampIlustracaoType('link')}
                   disabled={isSavingCampaign}
-                  className={`flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${editCampIlustracaoType === 'link' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
+                  className={`disabled:opacity-50 disabled:cursor-not-allowed flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${editCampIlustracaoType === 'link' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
                 >
                   <Link className="w-3 h-3" />
                   Link da Imagem
@@ -1087,7 +1087,7 @@ export default function CampaignsView({
                   type="button"
                   onClick={() => setEditCampIlustracaoType('upload')}
                   disabled={isSavingCampaign}
-                  className={`flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${editCampIlustracaoType === 'upload' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
+                  className={`disabled:opacity-50 disabled:cursor-not-allowed flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${editCampIlustracaoType === 'upload' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
                 >
                   <ImageIcon className="w-3 h-3" />
                   Fazer Upload
@@ -1116,7 +1116,7 @@ export default function CampaignsView({
                     type="button"
                     onClick={() => editFileInputRef.current?.click()}
                     disabled={isSavingCampaign}
-                    className="px-4 py-2 bg-surface-container-high border border-outline-variant/60 text-xs font-sans font-bold uppercase tracking-widest hover:bg-surface-container-high text-on-surface cursor-pointer"
+                    className="px-4 py-2 bg-surface-container-high border border-outline-variant/60 text-xs font-sans font-bold uppercase tracking-widest hover:bg-surface-container-high text-on-surface cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     Selecionar Arquivo
                   </button>
@@ -1155,7 +1155,7 @@ export default function CampaignsView({
               />
             </div>
           )}
-        </div>
+        </fieldset>
       </Modal>
 
       {/* SUBMODAL: Confirmar Remoção de Campanha */}
