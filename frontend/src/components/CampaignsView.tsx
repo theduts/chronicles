@@ -143,6 +143,9 @@ export default function CampaignsView({
   // Key do upload da edição ainda não persistido; é a que precisa ser devolvida se o usuário cancelar (WR-01).
   // Fica nula assim que o save dispara o PUT (que passa a ser o dono da key): daí em diante cancelar/fechar nunca a apaga.
   const pendingIlustracaoKeyRef = useRef<string | null>(null);
+  // Upload cujo PUT falhou de forma ambígua (timeout/5xx/queda): pode estar vinculado à campanha ou não.
+  // Cancelar/fechar nunca o libera; só um save confirmado (onSuccess) ou uma rejeição definitiva o resolve.
+  const ambiguousIlustracaoRef = useRef<{ campaignId: string; url: string } | null>(null);
   const discardPendingIlustracao = () => {
     const key = pendingIlustracaoKeyRef.current;
     pendingIlustracaoKeyRef.current = null;
@@ -531,11 +534,13 @@ export default function CampaignsView({
     if (updateCampaignMutation.isPending || isUploadingIllustration || !selectedCampaign || !editCampName.trim()) return;
 
     let ilustracao = selectedCampaign.ilustracao;
+    let uploadedUsedUrl: string | null = null;
 
     if (editCampIlustracaoType === 'link') {
       ilustracao = editCampIlustracaoLink.trim();
     } else if (uploadedIlustracaoUrl) {
       ilustracao = uploadedIlustracaoUrl;
+      uploadedUsedUrl = uploadedIlustracaoUrl;
     } else if (editCampIlustracaoFile) {
       if (selectedCampaign.id.startsWith('camp_')) {
         toast.error('Campanhas locais ainda não sincronizadas não suportam upload de imagens para o servidor. Use um link público.');
@@ -545,6 +550,7 @@ export default function CampaignsView({
         setIsUploadingIllustration(true);
         const res = await uploadImage(editCampIlustracaoFile, selectedCampaign.id);
         ilustracao = res.url;
+        uploadedUsedUrl = res.url;
         pendingIlustracaoKeyRef.current = res.key || keyFromUrl(res.url);
         setUploadedIlustracaoUrl(res.url);
       } catch (err) {
@@ -580,6 +586,8 @@ export default function CampaignsView({
     // O save assume a posse da key: a partir daqui fechar/cancelar o modal não pode mais liberá-la (WR-01).
     const pendingKey = pendingIlustracaoKeyRef.current;
     pendingIlustracaoKeyRef.current = null;
+    const ambiguous = ambiguousIlustracaoRef.current;
+    const ambiguousUrl = ambiguous && ambiguous.campaignId === campaignId ? ambiguous.url : null;
     const applyLocalUpdate = () => {
       setCampaigns(prev => prev.map(c => {
         if (c.id === campaignId) {
@@ -608,14 +616,23 @@ export default function CampaignsView({
             const savedKey = keyFromUrl(ilustracao);
             if (previousKey && previousKey !== savedKey) releaseImageIfUnshared(previousUrl, otherUrls);
             if (pendingKey && pendingKey !== savedKey) releaseImage(pendingKey);
+            // Um upload de tentativa ambígua anterior que não é o vínculo confirmado agora está órfão.
+            if (ambiguousUrl && keyFromUrl(ambiguousUrl) !== savedKey) releaseImageIfUnshared(ambiguousUrl, otherUrls);
+            ambiguousIlustracaoRef.current = null;
           },
           onError: (error) => {
             showManagementErrorToast(error);
             // Falha ambígua (timeout/5xx/queda): o PUT pode ter sido aplicado e a campanha já apontar para esta imagem.
-            // Mantém o cache da URL para tentar de novo e não libera a key; se ficar órfã, quem limpa é a reconciliação do servidor.
-            if (pendingKey && isDefinitiveReject(error)) {
-              setUploadedIlustracaoUrl(null);
-              releaseImage(pendingKey);
+            // Mantém o cache da URL para tentar de novo e registra a key como ambígua (cancelar não a libera);
+            // ela é resolvida por um save confirmado ou por uma rejeição definitiva numa nova tentativa.
+            if (uploadedUsedUrl) {
+              if (isDefinitiveReject(error)) {
+                setUploadedIlustracaoUrl(null);
+                releaseImage(keyFromUrl(uploadedUsedUrl));
+                if (ambiguousIlustracaoRef.current?.url === uploadedUsedUrl) ambiguousIlustracaoRef.current = null;
+              } else {
+                ambiguousIlustracaoRef.current = { campaignId, url: uploadedUsedUrl };
+              }
             }
           },
         },
