@@ -165,6 +165,10 @@ export default function CampaignsView({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (isEdit && isSavingCampaign) {
+        e.target.value = '';
+        return;
+      }
       if (isEdit) {
         if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
           URL.revokeObjectURL(editCampIlustracaoBase64);
@@ -219,6 +223,9 @@ export default function CampaignsView({
       queryClient.invalidateQueries({ queryKey: ['campaigns'] });
     },
   });
+
+  // Upload + PUT em andamento: o formulário de edição não pode mudar nem a campanha ser removida nesse intervalo.
+  const isSavingCampaign = updateCampaignMutation.isPending || isUploadingIllustration;
 
   const deleteCampaignMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -596,6 +603,8 @@ export default function CampaignsView({
           },
           onError: (error) => {
             showManagementErrorToast(error);
+            // Falha ambígua: o PUT pode ter sido aplicado; recarrega para a lista não mostrar a capa antiga.
+            if (!isDefinitiveReject(error)) queryClient.invalidateQueries({ queryKey: ['campaigns'] });
             // Falha ambígua (timeout/5xx/queda): o PUT pode ter sido aplicado e a campanha já apontar para a imagem enviada.
             // Mantém o cache da URL para tentar de novo e nunca a libera (prefere vazar cota a apagar imagem em uso).
             // Só uma rejeição definitiva do PUT logo após o upload deste mesmo save prova que a imagem nunca foi vinculada;
@@ -985,6 +994,7 @@ export default function CampaignsView({
                 onClick={() => setCampaignToDelete(selectedCampaign)}
                 label="Remover"
                 variant="danger-ghost"
+                disabled={isSavingCampaign}
               />
               <SaveButton
                 type="submit"
@@ -1067,6 +1077,7 @@ export default function CampaignsView({
                 <button
                   type="button"
                   onClick={() => setEditCampIlustracaoType('link')}
+                  disabled={isSavingCampaign}
                   className={`flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${editCampIlustracaoType === 'link' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
                 >
                   <Link className="w-3 h-3" />
@@ -1075,6 +1086,7 @@ export default function CampaignsView({
                 <button
                   type="button"
                   onClick={() => setEditCampIlustracaoType('upload')}
+                  disabled={isSavingCampaign}
                   className={`flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${editCampIlustracaoType === 'upload' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
                 >
                   <ImageIcon className="w-3 h-3" />
@@ -1103,6 +1115,7 @@ export default function CampaignsView({
                   <button
                     type="button"
                     onClick={() => editFileInputRef.current?.click()}
+                    disabled={isSavingCampaign}
                     className="px-4 py-2 bg-surface-container-high border border-outline-variant/60 text-xs font-sans font-bold uppercase tracking-widest hover:bg-surface-container-high text-on-surface cursor-pointer"
                   >
                     Selecionar Arquivo
