@@ -3,7 +3,6 @@ package com.chronicles.scheduler;
 import com.chronicles.domain.MediaAsset;
 import com.chronicles.domain.Role;
 import com.chronicles.domain.User;
-import com.chronicles.media.DefaultMediaReferenceChecker;
 import com.chronicles.media.MediaAssetService;
 import com.chronicles.media.MediaReferenceChecker;
 import com.chronicles.media.ProcessedImage;
@@ -213,7 +212,7 @@ class MediaReconciliationJobTest {
     }
 
     @Test
-    @DisplayName("Asset CONFIRMED sem referência: mantido com flag false; com flag true e checker negativo é removido; com DefaultMediaReferenceChecker é mantido")
+    @DisplayName("Asset CONFIRMED sem referência: mantido com flag false; com flag true e checker negativo é removido; com checker positivo é mantido")
     void reconcile_confirmedUnreferencedAssets_controlledByFlagAndChecker() {
         Instant now = clock.instant();
 
@@ -229,12 +228,14 @@ class MediaReconciliationJobTest {
         defaultJob.reconcile();
         assertThat(mediaAssetRepository.findById(confirmedAsset.getId())).isPresent();
 
-        // 2. Com flag true e DefaultMediaReferenceChecker: mantido pois checker padrão retorna true
-        MediaReconciliationJob jobWithDefaultChecker = new MediaReconciliationJob(
+        // 2. Com flag true e checker positivo: mantido pois checker retorna true
+        MediaReferenceChecker mockPositiveChecker = mock(MediaReferenceChecker.class);
+        when(mockPositiveChecker.isReferenced(confirmedAsset.getStorageKey())).thenReturn(true);
+        MediaReconciliationJob jobWithPositiveChecker = new MediaReconciliationJob(
                 fileStorageService, mediaAssetRepository, mediaAssetService,
-                new DefaultMediaReferenceChecker(), clock, true
+                mockPositiveChecker, clock, true
         );
-        jobWithDefaultChecker.reconcile();
+        jobWithPositiveChecker.reconcile();
         assertThat(mediaAssetRepository.findById(confirmedAsset.getId())).isPresent();
 
         // 3. Com flag true e checker retornando false (não referenciado): removido do banco e storage após commit
