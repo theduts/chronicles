@@ -47,15 +47,12 @@ export function useCreateContractMutation(campaignId?: string) {
   return useMutation({
     mutationFn: async (payload: ContractInput) => {
       if (!campaignId) throw new Error('ID da campanha ausente');
-      const response = await api.post<Contract>('/contracts', { ...payload, campaignId });
+      const response = await api.post<Contract>('/contracts', { ...payload, campaignId }, { skipGlobalErrorToast: true });
       return response.data;
     },
     onSuccess: (item) => {
       queryClient.invalidateQueries({ queryKey: ['contracts', campaignId] });
       toast.success(`Contrato "${item.title}" registrado com sucesso!`);
-    },
-    onError: () => {
-      toast.error('Erro ao registrar contrato.');
     },
   });
 }
@@ -65,15 +62,12 @@ export function useUpdateContractMutation(campaignId?: string) {
   return useMutation({
     mutationFn: async ({ id, payload }: { id: string; payload: ContractInput }) => {
       if (!campaignId) throw new Error('ID da campanha ausente');
-      const response = await api.put<Contract>(`/contracts/${id}`, { ...payload, campaignId });
+      const response = await api.put<Contract>(`/contracts/${id}`, { ...payload, campaignId }, { skipGlobalErrorToast: true });
       return response.data;
     },
     onSuccess: (item) => {
       queryClient.invalidateQueries({ queryKey: ['contracts', campaignId] });
       toast.success(`Contrato "${item.title}" atualizado com sucesso!`);
-    },
-    onError: () => {
-      toast.error('Erro ao atualizar contrato.');
     },
   });
 }

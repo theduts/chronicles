@@ -17,6 +17,7 @@ import ModalOverlay from './common/ModalOverlay';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import DiffBadge from './DiffBadge';
 import { ActionButton, SaveButton, AddButton, EditButton, DeleteButton } from './ActionButtons';
+import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
 
 interface AprimoramentoNivel {
   nivel: number;
@@ -963,11 +964,23 @@ export default function CharacterEditorView({
     const errorMsg = fieldErrors[fieldName];
     if (!errorMsg) return null;
     return (
-      <p className="text-primary text-sm font-medium leading-tight mt-1 text-left">
+      <p role="alert" className="text-xs text-error mt-1 text-left break-words">
         {errorMsg}
       </p>
     );
   };
+
+  useEffect(() => {
+    const errorKeys = Object.keys(fieldErrors);
+    if (errorKeys.length > 0) {
+      setTimeout(() => {
+        const firstErrorEl = document.querySelector('[role="alert"]');
+        if (firstErrorEl) {
+          firstErrorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 50);
+    }
+  }, [fieldErrors]);
 
   // Fetch system rules from database API
   const { data: racasData = {} } = useQuery<Record<string, any>>({
@@ -5820,12 +5833,13 @@ export default function CharacterEditorView({
           <textarea
             value={dmFeedback}
             onChange={(e) => setDmFeedback(e.target.value)}
-            maxLength={2000}
+            maxLength={TEXT_LIMITS.FEEDBACK}
             rows={2}
             disabled={fichaAnimStatus !== 'idle'}
             placeholder="Justificativa para o jogador (opcional) — enviada ao aprovar ou rejeitar"
-            className="w-full bg-background border border-outline-variant/40 focus:border-primary outline-none text-sm text-on-surface p-2 resize-y"
+            className={`w-full bg-background border ${fieldErrors.dmFeedback ? 'border-error' : 'border-outline-variant/40'} focus:border-primary outline-none text-sm text-on-surface p-2 resize-y`}
           />
+          {renderFieldError('dmFeedback')}
         </div>
       )}
 
@@ -6061,32 +6075,33 @@ export default function CharacterEditorView({
             <div className="lg:col-span-8 space-y-8 bg-surface-container border border-outline-variant p-4 sm:p-6 md:p-8 parchment-texture sheet-left-col">
               {/* Section: Demographics */}
               <div className="grid grid-cols-12 gap-x-4 gap-y-6 sheet-block-basic-data">
-            <div className={highlightClass('name', `col-span-12 border-b ${validationErrors.includes('name') || fieldErrors.name ? 'border-primary border-b-2 bg-primary/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col transition-all duration-300 px-1`)}>
+            <div className={highlightClass('name', `col-span-12 border-b ${validationErrors.includes('name') || fieldErrors.name ? 'border-error border-b-2 bg-error/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col transition-all duration-300 px-1`)}>
               <div className="flex items-baseline w-full">
                 <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">NOME</label>
-                <input maxLength={50}
+                <input maxLength={TEXT_LIMITS.SHORT}
                   type="text"
                   disabled={isCoreLocked}
                   value={editedChar.name ?? ''}
                   onChange={(e) => handleDemographicChange('name', e.target.value)}
                   placeholder=""
-                  className={`w-full bg-transparent border-none p-0 font-serif text-primary text-xl font-bold focus:ring-0 outline-none disabled:opacity-75 ${(editedChar.name || '').length >= 50 ? '!text-red-500' : ''}`}
+                  className={`w-full bg-transparent border-none p-0 font-serif text-primary text-xl font-bold focus:ring-0 outline-none disabled:opacity-75 ${(editedChar.name || '').length >= TEXT_LIMITS.SHORT ? '!text-error' : ''}`}
                 />
               </div>
-              {(editedChar.name || '').length >= 50 && (
-                <div className="w-full text-right text-micro text-red-500 font-bold animate-pulse mt-0.5 pr-1">
-                  Limite atingido (50)
+              {(editedChar.name || '').length >= TEXT_LIMITS.SHORT && (
+                <div className="w-full text-right text-micro text-error font-bold animate-pulse mt-0.5 pr-1">
+                  {limitReachedLabel(TEXT_LIMITS.SHORT)}
                 </div>
               )}
               {renderFieldError('name')}
             </div>
 
-            <div className={highlightClass('sex', `col-span-12 sm:col-span-4 border-b ${validationErrors.includes('sex') ? 'border-red-500 border-b-2 bg-red-500/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
+            <div className={highlightClass('sex', `col-span-12 sm:col-span-4 border-b ${validationErrors.includes('sex') || fieldErrors.sex ? 'border-error border-b-2 bg-error/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
               <div className="flex items-baseline w-full">
                 <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">SEXO</label>
                 {isCoreLocked ? (
                   <input
                     type="text"
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editedChar.sex ?? ''}
                     readOnly
                     disabled
@@ -6117,30 +6132,32 @@ export default function CharacterEditorView({
               {!isCoreLocked && (editedChar.sex === 'Outro' || (editedChar.sex && !['Masculino', 'Feminino'].includes(editedChar.sex))) && (
                 <>
                 <>
-                  <input maxLength={50}
+                  <input maxLength={TEXT_LIMITS.SHORT}
                   type="text"
                   value={editedChar.sex === 'Outro' ? '' : editedChar.sex}
                   onChange={(e) => handleDemographicChange('sex', e.target.value)}
                   placeholder="Especifique o sexo..."
-                  className={`w-full bg-transparent border-none p-0 text-on-surface dark:text-amber-100 placeholder:text-on-surface-variant/70 dark:placeholder:text-amber-100/60 font-sans text-xs focus:ring-0 outline-none mt-1 border-b border-outline-variant/40 ${editedChar.sex?.length >= 50 ? '!text-red-500 !font-bold' : ''}`}
+                  className={`w-full bg-transparent border-none p-0 text-on-surface dark:text-amber-100 placeholder:text-on-surface-variant/70 dark:placeholder:text-amber-100/60 font-sans text-xs focus:ring-0 outline-none mt-1 border-b border-outline-variant/40 ${(editedChar.sex || '').length >= TEXT_LIMITS.SHORT ? '!text-error !font-bold' : ''}`}
                 />
-{editedChar.sex?.length >= 50 && (
-      <div className="w-full text-right text-micro text-red-500 font-bold animate-pulse mt-0.5 pr-1">
-        Limite atingido (50)
+{(editedChar.sex || '').length >= TEXT_LIMITS.SHORT && (
+      <div className="w-full text-right text-micro text-error font-bold animate-pulse mt-0.5 pr-1">
+        {limitReachedLabel(TEXT_LIMITS.SHORT)}
       </div>
     )}
 </>
               
               </>
               )}
+              {renderFieldError('sex')}
             </div>
 
-            <div className={highlightClass('race', `col-span-12 sm:col-span-8 border-b ${validationErrors.includes('race') ? 'border-red-500 border-b-2 bg-red-500/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
+            <div className={highlightClass('race', `col-span-12 sm:col-span-8 border-b ${validationErrors.includes('race') || fieldErrors.race ? 'border-error border-b-2 bg-error/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
               <div className="flex items-baseline w-full">
                 <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">RAÇA</label>
                 {isCoreLocked ? (
                   <input
                     type="text"
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editedChar.race ?? ''}
                     readOnly
                     disabled
@@ -6175,74 +6192,85 @@ export default function CharacterEditorView({
               {!isCoreLocked && (editedChar.race === 'Outro' || (editedChar.race && !['Humano', 'Anão', 'Elfo', 'Gnomo', 'Meio-Elfo', 'Halfling'].includes(editedChar.race))) && (
                 <>
 <>
-<input maxLength={50}
+<input maxLength={TEXT_LIMITS.SHORT}
                   type="text"
                   value={editedChar.race === 'Outro' ? '' : (editedChar.race ?? '')}
                   onChange={(e) => handleDemographicChange('race', e.target.value)}
                   placeholder="Especifique a raça..."
-                  className={`${(editedChar.race || '').length >= 50 ? '!text-red-500 !font-bold' : ''} w-full bg-transparent border-none p-0 text-on-surface dark:text-amber-100 placeholder:text-on-surface-variant/70 dark:placeholder:text-amber-100/60 font-sans text-xs focus:ring-0 outline-none mt-1 border-b border-outline-variant/40`}
+                  className={`${(editedChar.race || '').length >= TEXT_LIMITS.SHORT ? '!text-error !font-bold' : ''} w-full bg-transparent border-none p-0 text-on-surface dark:text-amber-100 placeholder:text-on-surface-variant/70 dark:placeholder:text-amber-100/60 font-sans text-xs focus:ring-0 outline-none mt-1 border-b border-outline-variant/40`}
                 />
-{(editedChar.race || '').length >= 50 && (
-      <div className="w-full text-right text-micro text-red-500 font-bold animate-pulse mt-0.5 pr-1">
-        Limite atingido (50)
+{(editedChar.race || '').length >= TEXT_LIMITS.SHORT && (
+      <div className="w-full text-right text-micro text-error font-bold animate-pulse mt-0.5 pr-1">
+        {limitReachedLabel(TEXT_LIMITS.SHORT)}
       </div>
     )}
 </>
               
               </>
               )}
+              {renderFieldError('race')}
             </div>
 
-            <div className={highlightClass('weight', "col-span-12 sm:col-span-4 border-b border-outline-variant pb-1 flex items-baseline px-1")}>
-              <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">PESO</label>
-              <input
-                type="text"
-                inputMode="numeric"
-                disabled={isCoreLocked}
-                value={editedChar.weight || ''}
-                onChange={(e) => handleDemographicChange('weight', e.target.value.replace(/\D/g, ''))}
-                placeholder=""
-                className="w-full bg-transparent border-none p-0 text-on-surface font-mono text-sm focus:ring-0 outline-none"
-              />
-              
-              <span className="text-micro font-sans font-bold text-outline uppercase tracking-wider">KILOS</span>
+            <div className={highlightClass('weight', `col-span-12 sm:col-span-4 border-b ${validationErrors.includes('weight') || fieldErrors.weight ? 'border-error border-b-2 bg-error/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
+              <div className="flex items-baseline w-full">
+                <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">PESO</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  disabled={isCoreLocked}
+                  maxLength={TEXT_LIMITS.SHORT}
+                  value={editedChar.weight || ''}
+                  onChange={(e) => handleDemographicChange('weight', e.target.value.replace(/\D/g, ''))}
+                  placeholder=""
+                  className="w-full bg-transparent border-none p-0 text-on-surface font-mono text-sm focus:ring-0 outline-none"
+                />
+                <span className="text-micro font-sans font-bold text-outline uppercase tracking-wider">KILOS</span>
+              </div>
+              {renderFieldError('weight')}
             </div>
 
-            <div className={highlightClass('height', "col-span-12 sm:col-span-4 border-b border-outline-variant pb-1 flex items-baseline px-1")}>
-              <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">ALTURA</label>
-              <input
-                type="text"
-                inputMode="decimal"
-                disabled={isCoreLocked}
-                value={editedChar.height || ''}
-                onChange={(e) => handleDemographicChange('height', e.target.value.replace(/[^\d.,]/g, '').replace(/^([^.,]*[.,])(.*)$/, (_, head, tail) => head + tail.replace(/[.,]/g, '')))}
-                placeholder=""
-                className="w-full bg-transparent border-none p-0 text-on-surface font-mono text-sm focus:ring-0 outline-none"
-              />
-              
-              <span className="text-micro font-sans font-bold text-outline uppercase tracking-wider">METROS</span>
+            <div className={highlightClass('height', `col-span-12 sm:col-span-4 border-b ${validationErrors.includes('height') || fieldErrors.height ? 'border-error border-b-2 bg-error/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
+              <div className="flex items-baseline w-full">
+                <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">ALTURA</label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  disabled={isCoreLocked}
+                  maxLength={TEXT_LIMITS.SHORT}
+                  value={editedChar.height || ''}
+                  onChange={(e) => handleDemographicChange('height', e.target.value.replace(/[^\d.,]/g, '').replace(/^([^.,]*[.,])(.*)$/, (_, head, tail) => head + tail.replace(/[.,]/g, '')))}
+                  placeholder=""
+                  className="w-full bg-transparent border-none p-0 text-on-surface font-mono text-sm focus:ring-0 outline-none"
+                />
+                <span className="text-micro font-sans font-bold text-outline uppercase tracking-wider">METROS</span>
+              </div>
+              {renderFieldError('height')}
             </div>
 
-            <div className={highlightClass('age', `col-span-12 sm:col-span-4 border-b ${validationErrors.includes('age') ? 'border-red-500 border-b-2 bg-red-500/10 px-2' : 'border-outline-variant'} pb-1 flex items-baseline transition-all duration-300 px-1`)}>
-              <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">IDADE</label>
-              <input
-                type="text"
-                inputMode="numeric"
-                disabled={isCoreLocked}
-                value={editedChar.age || ''}
-                onChange={(e) => handleDemographicChange('age', e.target.value.replace(/\D/g, ''))}
-                placeholder=""
-                className="w-full bg-transparent border-none p-0 text-on-surface font-mono text-sm focus:ring-0 outline-none"
-              />
-              
+            <div className={highlightClass('age', `col-span-12 sm:col-span-4 border-b ${validationErrors.includes('age') || fieldErrors.age ? 'border-error border-b-2 bg-error/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
+              <div className="flex items-baseline w-full">
+                <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">IDADE</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  disabled={isCoreLocked}
+                  maxLength={TEXT_LIMITS.SHORT}
+                  value={editedChar.age || ''}
+                  onChange={(e) => handleDemographicChange('age', e.target.value.replace(/\D/g, ''))}
+                  placeholder=""
+                  className="w-full bg-transparent border-none p-0 text-on-surface font-mono text-sm focus:ring-0 outline-none"
+                />
+              </div>
+              {renderFieldError('age')}
             </div>
 
-            <div className={highlightClass('classKit', `col-span-12 sm:col-span-6 border-b ${validationErrors.includes('classKit') ? 'border-red-500 border-b-2 bg-red-500/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
+            <div className={highlightClass('classKit', `col-span-12 sm:col-span-6 border-b ${validationErrors.includes('classKit') || fieldErrors.classKit ? 'border-error border-b-2 bg-error/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
               <div className="flex items-baseline w-full">
                 <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">CLASSE</label>
                 {isCoreLocked ? (
                   <input
                     type="text"
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editedChar.classKit ?? ''}
                     readOnly
                     disabled
@@ -6284,16 +6312,16 @@ export default function CharacterEditorView({
               {!isCoreLocked && (editedChar.classKit === 'Outro' || (editedChar.classKit && !['Bárbaro', 'Bardo', 'Clérigo', 'Druida', 'Feiticeiro', 'Guerreiro', 'Lutador / Arqueiro', 'Ladino', 'Mago', 'Bruxo', 'Monge', 'Paladino', 'Ranger'].includes(editedChar.classKit))) && (
                 <>
 <>
-<input maxLength={50}
+<input maxLength={TEXT_LIMITS.SHORT}
                   type="text"
                   value={editedChar.classKit === 'Outro' ? '' : (editedChar.classKit ?? '')}
                   onChange={(e) => handleDemographicChange('classKit', e.target.value)}
                   placeholder="Especifique a classe..."
-                  className={`w-full bg-transparent border-outline-variant/40 p-0 text-on-surface dark:text-amber-100 placeholder:text-on-surface-variant/70 dark:placeholder:text-amber-100/60 font-sans text-xs focus:ring-0 outline-none mt-1 border-b ${(editedChar.classKit || '').length >= 50 ? '!text-red-500 !font-bold' : ''}`}
+                  className={`w-full bg-transparent border-outline-variant/40 p-0 text-on-surface dark:text-amber-100 placeholder:text-on-surface-variant/70 dark:placeholder:text-amber-100/60 font-sans text-xs focus:ring-0 outline-none mt-1 border-b ${(editedChar.classKit || '').length >= TEXT_LIMITS.SHORT ? '!text-error !font-bold' : ''}`}
                 />
-{(editedChar.classKit || '').length >= 50 && (
-      <div className="w-full text-right text-micro text-red-500 font-bold animate-pulse mt-0.5 pr-1">
-        Limite atingido (50)
+{(editedChar.classKit || '').length >= TEXT_LIMITS.SHORT && (
+      <div className="w-full text-right text-micro text-error font-bold animate-pulse mt-0.5 pr-1">
+        {limitReachedLabel(TEXT_LIMITS.SHORT)}
       </div>
     )}
 </>
@@ -6330,14 +6358,16 @@ export default function CharacterEditorView({
                   </span>
                 </div>
               )}
+              {renderFieldError('classKit')}
             </div>
 
-            <div className={highlightClass('alinhamento', `col-span-12 sm:col-span-6 border-b border-outline-variant pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
+            <div className={highlightClass('alinhamento', `col-span-12 sm:col-span-6 border-b ${fieldErrors.alinhamento ? 'border-error border-b-2 bg-error/10 px-2' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 transition-all duration-300 px-1`)}>
               <div className="flex items-baseline w-full">
                 <label className="font-sans text-micro font-bold text-outline mr-3 shrink-0 uppercase tracking-widest">ALINHAMENTO</label>
                 {isCoreLocked ? (
                   <input
                     type="text"
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editedChar.alinhamento || 'Neutro'}
                     readOnly
                     disabled
@@ -6356,6 +6386,7 @@ export default function CharacterEditorView({
                   />
                 )}
               </div>
+              {renderFieldError('alinhamento')}
             </div>
 
             <div className={highlightClass('level', `col-span-12 sm:col-span-6 border-b ${fieldErrors.level ? 'border-primary border-b-2 bg-primary/10' : 'border-outline-variant'} pb-1 flex flex-col justify-end min-h-11 px-1`)}>
@@ -7692,20 +7723,20 @@ export default function CharacterEditorView({
                   Efeitos Adicionais
                 </label>
                 <>
-<textarea maxLength={300}
+<textarea maxLength={TEXT_LIMITS.DESCRIPTION}
                   value={editedChar.descricaoEfeitos}
                   onChange={(e) => handleDemographicChange('descricaoEfeitos', e.target.value)}
                   placeholder="Efeitos..."
                   disabled={isLocked}
-                  className={`w-full h-24 bg-surface-container-lowest border border-outline-variant p-3 font-sans text-xs text-on-surface placeholder:text-on-surface-variant/70 dark:placeholder:text-outline-variant/40 focus:border-primary focus:ring-0 outline-none disabled:opacity-75 disabled:cursor-not-allowed ${editedChar.descricaoEfeitos?.length >= 300 ? '!text-red-500' : ''}`}
+                  className={`w-full h-24 bg-surface-container-lowest border ${fieldErrors.descricaoEfeitos ? 'border-error' : 'border-outline-variant'} p-3 font-sans text-xs text-on-surface placeholder:text-on-surface-variant/70 dark:placeholder:text-outline-variant/40 focus:border-primary focus:ring-0 outline-none disabled:opacity-75 disabled:cursor-not-allowed ${(editedChar.descricaoEfeitos || '').length >= TEXT_LIMITS.DESCRIPTION ? '!text-error' : ''}`}
                 />
-{editedChar.descricaoEfeitos?.length >= 300 && (
-      <div className="w-full text-right text-micro text-red-500 font-bold animate-pulse mt-0.5 pr-1">
-        Limite atingido (300)
+{(editedChar.descricaoEfeitos || '').length >= TEXT_LIMITS.DESCRIPTION && (
+      <div className="w-full text-right text-micro text-error font-bold animate-pulse mt-0.5 pr-1">
+        {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
       </div>
     )}
 </>
-              
+                {renderFieldError('descricaoEfeitos')}
               </div>
             </div>
           </section>
@@ -9602,7 +9633,7 @@ export default function CharacterEditorView({
             )}
           </div>
         </div>
-        <div className={highlightClass('background', "bg-surface-container-lowest border border-outline-variant p-4 relative overflow-hidden transition-all duration-300")}>
+        <div className={highlightClass('background', `bg-surface-container-lowest border ${fieldErrors.background ? 'border-error' : 'border-outline-variant'} p-4 relative overflow-hidden transition-all duration-300`)}>
           <motion.div
             animate={{ height: bgHeight }}
             transition={{ duration: 0.3, ease: 'easeInOut' }}
@@ -9617,6 +9648,7 @@ export default function CharacterEditorView({
                 <textarea
                   ref={bgTextareaRef}
                   disabled={isLocked}
+                  maxLength={TEXT_LIMITS.LONG}
                   rows={5}
                   value={editedChar.background || ''}
                   onChange={(e) => {
@@ -9624,12 +9656,17 @@ export default function CharacterEditorView({
                     setEditedChar((prev) => ({ ...prev, background: val }));
                   }}
                   placeholder="Escreva a história deste personagem..."
-                  className="w-full bg-transparent border-none p-0 text-on-surface font-sans text-sm focus:ring-0 outline-none resize-none overflow-hidden placeholder:text-on-surface-variant/70 dark:placeholder:text-outline-variant/30 leading-relaxed font-normal"
+                  className={`w-full bg-transparent border-none p-0 text-on-surface font-sans text-sm focus:ring-0 outline-none resize-none overflow-hidden placeholder:text-on-surface-variant/70 dark:placeholder:text-outline-variant/30 leading-relaxed font-normal ${(editedChar.background || '').length >= TEXT_LIMITS.LONG ? '!text-error' : ''}`}
                 />
-              
               )}
             </div>
           </motion.div>
+          {(editedChar.background || '').length >= TEXT_LIMITS.LONG && (
+            <div className="w-full text-right text-micro text-error font-bold animate-pulse mt-0.5 pr-1">
+              {limitReachedLabel(TEXT_LIMITS.LONG)}
+            </div>
+          )}
+          {renderFieldError('background')}
 
           {/* Fade out on collapse */}
           {isLocked && (editedChar.background || '').length > 700 && !isBgExpanded && (

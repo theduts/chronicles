@@ -8,6 +8,8 @@ import Modal from './Modal';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import { ActionButton, SaveButton, AddButton, DeleteButton } from './ActionButtons';
 import { ListRowSkeleton } from './ui/Skeleton';
+import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
+import { extractFieldErrors, showApiErrorToast } from '../hooks/useApiErrorToast';
 
 export function CreatureIcon({ tipo, className = "w-5 h-5" }: { tipo?: string; className?: string }) {
   const t = (tipo || '').trim().toLowerCase();
@@ -251,6 +253,7 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
   const [editingEntry, setEditingEntry] = useState<BestiaryEntry | null>(null);
   const [beastToDelete, setBeastToDelete] = useState<BestiaryEntry | null>(null);
   const [selectedBaseName, setSelectedBaseName] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string> | null>(null);
 
   // Base creature filters and search states inside the modal
   const [modalFiltersExpanded, setModalFiltersExpanded] = useState(false);
@@ -430,10 +433,12 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
     setResistencias('');
     setFraquezas('');
     setImunidades('');
+    setFieldErrors(null);
     setShowModal(true);
   };
 
   const handleOpenEditModal = (entry: BestiaryEntry) => {
+    setFieldErrors(null);
     setEditingEntry(entry);
     setSelectedBaseName('');
     setName(entry.name);
@@ -568,16 +573,40 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
       campaignId: isValidUUID(activeCampaignId) ? activeCampaignId : undefined,
     };
 
+    const handleApiError = (err: unknown) => {
+      const errors = extractFieldErrors(err);
+      if (errors) {
+        setFieldErrors(errors);
+        const firstKey = Object.keys(errors)[0];
+        const elementId = firstKey === 'category'
+          ? 'input-beast-tipo'
+          : firstKey === 'movement'
+            ? 'input-beast-deslocamento'
+            : `input-beast-${firstKey}`;
+        const el = document.getElementById(elementId);
+        if (el) {
+          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        } else {
+          toast.error(errors[firstKey]);
+        }
+      } else {
+        showApiErrorToast(err);
+      }
+    };
+
+    let hasError = false;
     if (editingEntry) {
       if (isValidUUID(editingEntry.id)) {
         try {
-          const res = await api.put(`/bestiary/${editingEntry.id}`, payload);
+          const res = await api.put(`/bestiary/${editingEntry.id}`, payload, { skipGlobalErrorToast: true });
           const updated = entries.map((item) =>
             item.id === editingEntry.id ? toBestiaryEntry(res.data) : item
           );
           saveEntries(updated);
         } catch (err) {
+          hasError = true;
           console.error('Erro ao atualizar criatura na API:', err);
+          handleApiError(err);
         }
       } else {
         const updated = entries.map((item) =>
@@ -610,11 +639,13 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
     } else {
       if (isValidUUID(activeCampaignId)) {
         try {
-          const res = await api.post('/bestiary', payload);
+          const res = await api.post('/bestiary', payload, { skipGlobalErrorToast: true });
           const created = toBestiaryEntry(res.data);
           saveEntries([...entries, created]);
         } catch (err) {
+          hasError = true;
           console.error('Erro ao criar criatura na API:', err);
+          handleApiError(err);
         }
       } else {
         const newEntry: BestiaryEntry = {
@@ -642,7 +673,10 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
         saveEntries([...entries, newEntry]);
       }
     }
-    setShowModal(false);
+    if (!hasError) {
+      setFieldErrors(null);
+      setShowModal(false);
+    }
   };
 
   const handleDelete = (id: string) => {
@@ -1017,16 +1051,25 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
               <input
                   type="text"
                   required
+                  maxLength={TEXT_LIMITS.SHORT}
                   placeholder="Ex: Lobisomem Ancião"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none font-sans font-medium"
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    if (fieldErrors) setFieldErrors(null);
+                  }}
+                  className={`w-full bg-surface-container border ${fieldErrors?.name ? 'border-error' : 'border-outline-variant'} text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none font-sans font-medium`}
                   id="input-beast-name"
                 />
-              {name.length >= 50 && (
+              {name.length >= TEXT_LIMITS.SHORT && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {limitReachedLabel(TEXT_LIMITS.SHORT)}
                 </div>
+              )}
+              {fieldErrors?.name && (
+                <p role="alert" className="text-xs text-error mt-1 break-words">
+                  {fieldErrors.name}
+                </p>
               )}
             </div>
               </div>
@@ -1039,16 +1082,25 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
                 <div className="w-full">
               <input
                   type="text"
+                  maxLength={TEXT_LIMITS.SHORT}
                   placeholder="Ex: Humanoide, Espírito, Inseto, Limo"
                   value={tipo}
-                  onChange={(e) => setTipo(e.target.value)}
-                  className="`${tipo.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none font-sans`"
+                  onChange={(e) => {
+                    setTipo(e.target.value);
+                    if (fieldErrors) setFieldErrors(null);
+                  }}
+                  className={`w-full bg-surface-container border ${fieldErrors?.category ? 'border-error' : 'border-outline-variant'} ${tipo.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none font-sans`}
                   id="input-beast-tipo"
                 />
-              {tipo.length >= 50 && (
+              {tipo.length >= TEXT_LIMITS.SHORT && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {limitReachedLabel(TEXT_LIMITS.SHORT)}
                 </div>
+              )}
+              {fieldErrors?.category && (
+                <p role="alert" className="text-xs text-error mt-1 break-words">
+                  {fieldErrors.category}
+                </p>
               )}
             </div>
               </div>
@@ -1099,10 +1151,18 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
                   min="0"
                   placeholder="Ex: 12"
                   value={deslocamento}
-                  onChange={(e) => setDeslocamento(e.target.value === '' ? '' : Number(e.target.value))}
-                  className="bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none font-sans font-bold"
+                  onChange={(e) => {
+                    setDeslocamento(e.target.value === '' ? '' : Number(e.target.value));
+                    if (fieldErrors) setFieldErrors(null);
+                  }}
+                  className={`bg-surface-container border ${fieldErrors?.movement ? 'border-error' : 'border-outline-variant'} text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none font-sans font-bold`}
                   id="input-beast-deslocamento"
                 />
+                {fieldErrors?.movement && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {fieldErrors.movement}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -1112,6 +1172,11 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
             <span className="text-micro font-bold text-outline uppercase tracking-widest block border-b border-outline-variant/20 pb-1">
               2. Atributos Básicos
             </span>
+            {fieldErrors?.attributes && (
+              <p role="alert" className="text-xs text-error mt-1 break-words">
+                {fieldErrors.attributes}
+              </p>
+            )}
             <div className="bg-surface-container p-4 border border-outline-variant/30">
               <table className="w-full text-left text-xs font-sans border-collapse">
                 <thead>
@@ -1158,6 +1223,11 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
             <span className="text-micro font-bold text-outline uppercase tracking-widest block border-b border-outline-variant/20 pb-1">
               3. Habilidades Específicas
             </span>
+            {fieldErrors?.abilities && (
+              <p role="alert" className="text-xs text-error mt-1 break-words">
+                {fieldErrors.abilities}
+              </p>
+            )}
 
             {/* Added Habilidades List */}
             {habilidadesList.length > 0 && (
@@ -1440,18 +1510,26 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
               </label>
               <div className="w-full">
               <textarea
-                  maxLength={300}
+                maxLength={TEXT_LIMITS.DESCRIPTION}
                 rows={3}
                 placeholder="Relatos, aparência física, origens profanas e história..."
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="`${description.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none font-sans`"
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  if (fieldErrors) setFieldErrors(null);
+                }}
+                className={`w-full bg-surface-container border ${fieldErrors?.description ? 'border-error' : 'border-outline-variant'} ${description.length >= TEXT_LIMITS.DESCRIPTION ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none font-sans`}
                 id="input-beast-description"
               />
-              {description.length >= 300 && (
+              {description.length >= TEXT_LIMITS.DESCRIPTION && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
+                  {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
                 </div>
+              )}
+              {fieldErrors?.description && (
+                <p role="alert" className="text-xs text-error mt-1 break-words">
+                  {fieldErrors.description}
+                </p>
               )}
             </div>
             </div>
@@ -1463,16 +1541,20 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
               </label>
               <div className="w-full">
               <textarea
+                maxLength={TEXT_LIMITS.DESCRIPTION}
                 rows={2}
                 placeholder="Estratégias de combate, gatilhos de reações, ataques opcionais..."
                 value={observacoes}
-                onChange={(e) => setObservacoes(e.target.value)}
-                className="`${observacoes.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none font-sans`"
+                onChange={(e) => {
+                  setObservacoes(e.target.value);
+                  if (fieldErrors) setFieldErrors(null);
+                }}
+                className={`w-full bg-surface-container border border-outline-variant ${observacoes.length >= TEXT_LIMITS.DESCRIPTION ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none font-sans`}
                 id="input-beast-observacoes"
               />
-              {observacoes.length >= 300 && (
+              {observacoes.length >= TEXT_LIMITS.DESCRIPTION && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
+                  {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
                 </div>
               )}
             </div>

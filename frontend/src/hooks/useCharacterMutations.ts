@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import axios from 'axios';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Character, User } from '../types';
 import { api } from '../services/api';
@@ -43,8 +44,11 @@ export function useCharacterMutations(
       } else {
         errorUtils.showApiErrorToast(err);
       }
-      queryClient.invalidateQueries({ queryKey: ['characters'] });
-      queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      const is400 = axios.isAxiosError(err) && err.response?.status === 400;
+      if (!is400) {
+        queryClient.invalidateQueries({ queryKey: ['characters'] });
+        queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      }
     },
   });
 
@@ -64,8 +68,11 @@ export function useCharacterMutations(
       } else {
         errorUtils.showApiErrorToast(err);
       }
-      queryClient.invalidateQueries({ queryKey: ['characters'] });
-      queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      const is400 = axios.isAxiosError(err) && err.response?.status === 400;
+      if (!is400) {
+        queryClient.invalidateQueries({ queryKey: ['characters'] });
+        queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      }
     },
   });
 
@@ -86,8 +93,12 @@ export function useCharacterMutations(
       } else {
         errorUtils.showApiErrorToast(err);
       }
-      queryClient.invalidateQueries({ queryKey: ['characters'] });
-      queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      const is400 = axios.isAxiosError(err) && err.response?.status === 400;
+      if (!is400) {
+        queryClient.invalidateQueries({ queryKey: ['characters'] });
+        queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+        queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
+      }
     },
   });
 

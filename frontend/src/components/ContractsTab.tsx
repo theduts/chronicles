@@ -13,6 +13,8 @@ import {
   useUpdateContractMutation,
   useDeleteContractMutation,
 } from '../hooks/useContractMutations';
+import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
+import { extractFieldErrors, showApiErrorToast } from '../hooks/useApiErrorToast';
 
 interface ContractsTabProps {
   campaignId?: string;
@@ -61,6 +63,7 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string> | null>(null);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -96,6 +99,7 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
   }, [isCreating, selectedId]);
 
   const closeModal = () => {
+    setFieldErrors(null);
     if (isCreating) onCloseCreate();
     setSelectedId(null);
   };
@@ -117,10 +121,19 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
       rewardItem: toNegotiate ? '' : rewardItem.trim(),
     };
 
+    const handleMutationError = (error: unknown) => {
+      const errors = extractFieldErrors(error);
+      if (errors) {
+        setFieldErrors(errors);
+      } else {
+        showApiErrorToast(error);
+      }
+    };
+
     if (isCreating) {
-      createMutation.mutate(payload, { onSuccess: closeModal });
+      createMutation.mutate(payload, { onSuccess: closeModal, onError: handleMutationError });
     } else if (selected) {
-      updateMutation.mutate({ id: selected.id, payload }, { onSuccess: closeModal });
+      updateMutation.mutate({ id: selected.id, payload }, { onSuccess: closeModal, onError: handleMutationError });
     }
   };
 
@@ -229,21 +242,34 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
                 <input
                   type="text"
                   required
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (fieldErrors) setFieldErrors(null);
+                  }}
                   placeholder="Ex: O Resgate da Princesa"
-                  className={inputClass}
+                  className={`${inputClass} ${fieldErrors?.title ? 'border-error' : ''}`}
                 />
-                {title.length >= 50 && (
-                  <div className="text-right mt-1 text-micro font-medium text-red-500/80">Limite atingido (50)</div>
+                {title.length >= TEXT_LIMITS.SHORT && (
+                  <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                  </div>
+                )}
+                {fieldErrors?.title && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {fieldErrors.title}
+                  </p>
                 )}
               </div>
               <div>
                 <label className={labelClass}>Status</label>
                 <CustomSelect
                   value={status}
-                  onChange={(e) => setStatus(e.target.value as ContractStatus)}
+                  onChange={(e) => {
+                    setStatus(e.target.value as ContractStatus);
+                    if (fieldErrors) setFieldErrors(null);
+                  }}
                   variant="parchment"
                   options={[
                     { value: 'AVAILABLE', label: STATUS_LABEL.AVAILABLE },
@@ -251,6 +277,11 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
                     { value: 'COMPLETED', label: STATUS_LABEL.COMPLETED },
                   ]}
                 />
+                {fieldErrors?.status && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {fieldErrors.status}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -258,14 +289,24 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
               <label className={labelClass}>Descrição</label>
               <textarea
                 rows={4}
-                maxLength={300}
+                maxLength={TEXT_LIMITS.DESCRIPTION}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  if (fieldErrors) setFieldErrors(null);
+                }}
                 placeholder="Descreva o objetivo, o contratante e as condições..."
-                className={`${inputClass} resize-none custom-scrollbar`}
+                className={`${inputClass} resize-none custom-scrollbar ${fieldErrors?.description ? 'border-error' : ''}`}
               />
-              {description.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">Limite atingido (300)</div>
+              {description.length >= TEXT_LIMITS.DESCRIPTION && (
+                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                  {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                </div>
+              )}
+              {fieldErrors?.description && (
+                <p role="alert" className="text-xs text-error mt-1 break-words">
+                  {fieldErrors.description}
+                </p>
               )}
             </div>
 
@@ -305,7 +346,10 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
                   <CustomSelect
                     disabled={toNegotiate}
                     value={currency}
-                    onChange={(e) => setCurrency(e.target.value as ContractCurrency)}
+                    onChange={(e) => {
+                      setCurrency(e.target.value as ContractCurrency);
+                      if (fieldErrors) setFieldErrors(null);
+                    }}
                     variant="parchment"
                     options={[
                       { value: 'PO', label: CURRENCY_LABEL.PO },
@@ -313,6 +357,11 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
                       { value: 'PB', label: CURRENCY_LABEL.PB },
                     ]}
                   />
+                  {fieldErrors?.currency && (
+                    <p role="alert" className="text-xs text-error mt-1 break-words">
+                      {fieldErrors.currency}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -320,17 +369,31 @@ export default function ContractsTab({ campaignId, isDmUser, searchTerm, isCreat
                 <label className={`${labelClass} ${toNegotiate ? 'opacity-40' : ''}`}>Item / Favor (opcional)</label>
                 <input
                   type="text"
-                  maxLength={100}
+                  maxLength={TEXT_LIMITS.REWARD_ITEM}
                   disabled={toNegotiate}
                   value={rewardItem}
-                  onChange={(e) => setRewardItem(e.target.value)}
+                  onChange={(e) => {
+                    setRewardItem(e.target.value);
+                    if (fieldErrors) setFieldErrors(null);
+                  }}
                   placeholder="Ex: Espada +1, favor do Barão..."
-                  className={`${inputClass} disabled:opacity-40`}
+                  className={`${inputClass} disabled:opacity-40 ${fieldErrors?.rewardItem ? 'border-error' : ''}`}
                 />
+                {rewardItem.length >= TEXT_LIMITS.REWARD_ITEM && (
+                  <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                    {limitReachedLabel(TEXT_LIMITS.REWARD_ITEM)}
+                  </div>
+                )}
+                {fieldErrors?.rewardItem && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {fieldErrors.rewardItem}
+                  </p>
+                )}
               </div>
             </div>
           </div>
         )}
+
       </Modal>
 
       <ConfirmDeleteModal

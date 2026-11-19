@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Note } from '../types';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import { ActionButton, SaveButton, AddButton, DeleteButton } from './ActionButtons';
+import { TEXT_LIMITS, limitReachedLabel, wouldExceed } from '../constants/textLimits';
 
 const formatDate = (date: Date): string => {
   const day = String(date.getDate()).padStart(2, '0');
@@ -34,6 +35,7 @@ export default function NotesView({
   const [activeNote, setActiveNote] = useState<Note | null>(null);
   const [isNewNote, setIsNewNote] = useState<boolean>(false);
   const [editorFontSize, setEditorFontSize] = useState<number>(15);
+  const [noteLength, setNoteLength] = useState<number>(0);
 
   const editorRef = useRef<HTMLDivElement>(null);
 
@@ -43,6 +45,7 @@ export default function NotesView({
   useEffect(() => {
     if (activeNote && editorRef.current) {
       editorRef.current.innerHTML = activeNote.content || '';
+      setNoteLength(editorRef.current.innerHTML.length);
     }
   }, [activeNote?.id]);
 
@@ -79,6 +82,11 @@ export default function NotesView({
     if (!activeNote) return;
     const currentHtml = editorRef.current ? editorRef.current.innerHTML : activeNote.content;
     const cleanText = getCleanText(currentHtml).trim();
+
+    if (currentHtml.length > TEXT_LIMITS.NOTE_CONTENT) {
+      setNoteLength(currentHtml.length);
+      return;
+    }
 
     if (cleanText.length === 0) {
       if (isNewNote) {
@@ -151,11 +159,32 @@ export default function NotesView({
     }
   };
 
+  const handleBeforeInput = (e: React.FormEvent<HTMLDivElement>) => {
+    const inputEvent = e.nativeEvent as InputEvent;
+    if (inputEvent.inputType && !inputEvent.inputType.startsWith('insert')) {
+      return;
+    }
+    const currentLen = editorRef.current ? editorRef.current.innerHTML.length : 0;
+    const insertedLen = inputEvent.data ? inputEvent.data.length : 1;
+    if (wouldExceed(currentLen, insertedLen, TEXT_LIMITS.NOTE_CONTENT)) {
+      e.preventDefault();
+      setNoteLength(currentLen);
+    }
+  };
+
   // Handle paste to strip external HTML formatting and force local plain text formatting
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     e.preventDefault();
     const text = e.clipboardData.getData('text/plain');
+    const currentLen = editorRef.current ? editorRef.current.innerHTML.length : 0;
+    if (wouldExceed(currentLen, text.length, TEXT_LIMITS.NOTE_CONTENT)) {
+      toast.error('O conteúdo colado passa do limite de 10.000 caracteres da nota.');
+      return;
+    }
     document.execCommand('insertText', false, text);
+    if (editorRef.current) {
+      setNoteLength(editorRef.current.innerHTML.length);
+    }
   };
 
   // Helper to strip HTML tags for clean text snippets if needed
@@ -409,10 +438,21 @@ export default function NotesView({
                 ref={editorRef}
                 contentEditable={true}
                 onPaste={handlePaste}
+                onBeforeInput={handleBeforeInput}
+                onInput={() => {
+                  if (editorRef.current) {
+                    setNoteLength(editorRef.current.innerHTML.length);
+                  }
+                }}
                 data-placeholder="Escreva sua anotação aqui..."
                 style={{ fontSize: `${editorFontSize}px` }}
                 className="min-h-[300px] w-full outline-none text-on-surface leading-relaxed font-sans focus:ring-0 custom-scrollbar p-3 bg-surface-container border border-primary/20 rounded caret-primary [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_*]:!bg-transparent [&_*]:!text-on-surface empty:before:content-[attr(data-placeholder)] empty:before:text-on-surface-variant/50 empty:before:pointer-events-none"
               />
+              {noteLength >= TEXT_LIMITS.NOTE_CONTENT && (
+                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                  {limitReachedLabel(TEXT_LIMITS.NOTE_CONTENT)}
+                </div>
+              )}
             </div>
 
             {/* Modal Footer Controls */}
