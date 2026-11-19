@@ -2,10 +2,13 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { toast } from 'sonner';
 import ReactMarkdown from 'react-markdown';
 import { motion, AnimatePresence } from 'motion/react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCampaignReviewTickets } from '../hooks/useReviewTickets';
 import { ReviewTicketDiff } from './ReviewTicketDiff';
 import { api } from '../services/api';
+import { uploadImage, deleteImage, isDefinitiveReject } from '../services/api/upload';
+import { updateCharacterPortrait } from '../hooks/useCharacterMutations';
+import { showApiErrorToast } from '../hooks/useApiErrorToast';
 import { Trash2, Shirt, PawPrint, TrendingUp, BookOpen, BookMarked, Download, Edit, Unlock, Lock } from 'lucide-react';
 import { Character, CharacterAttributes, AttributeRow, StatPoint, SkillRow, ActiveScreen, Spell, CompanionSkill, CompanionAnimal, MontariaEspecial, Familiar, Campaign } from '../types';
 import CustomSelect from './CustomSelect';
@@ -954,6 +957,7 @@ export default function CharacterEditorView({
   isLevelingUp = false,
 }: CharacterEditorViewProps) {
   const [editedChar, setEditedChar] = useState<Character>(DEFAULT_NEW_CHARACTER());
+  const queryClient = useQueryClient();
 
   const renderFieldError = (fieldName: string) => {
     const errorMsg = fieldErrors[fieldName];
@@ -3562,9 +3566,36 @@ export default function CharacterEditorView({
     }
   }, [editedChar.background]);
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
+    if (!file) return;
+
+    if (editedChar.id && editedChar.id.trim()) {
+      let uploadedKey: string | null = null;
+      try {
+        const uploadResult = await uploadImage(file);
+        uploadedKey = uploadResult.key;
+        const updated = await updateCharacterPortrait(editedChar.id, uploadResult.key);
+
+        setEditedChar(prev => ({
+          ...prev,
+          portraitUrl: updated.portraitUrl,
+          portraitKey: updated.portraitKey,
+        }));
+        setModalPortraitUrl(updated.portraitUrl || '');
+        queryClient.invalidateQueries({ queryKey: ['characters'] });
+        queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      } catch (error) {
+        showApiErrorToast(error);
+        if (uploadedKey && isDefinitiveReject(error)) {
+          deleteImage(uploadedKey).catch(() => undefined);
+        }
+      } finally {
+        if (e.target) {
+          e.target.value = '';
+        }
+      }
+    } else {
       const reader = new FileReader();
       reader.onloadend = () => {
         const base64String = reader.result as string;

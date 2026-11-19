@@ -1,7 +1,9 @@
 package com.chronicles.repository;
 
 import com.chronicles.domain.Character;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -12,6 +14,11 @@ import java.util.UUID;
 
 @Repository
 public interface CharacterRepository extends JpaRepository<Character, UUID> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Character c WHERE c.id = :id")
+    Optional<Character> findByIdForUpdate(@Param("id") UUID id);
+
     List<Character> findAllByUserId(UUID userId);
     Optional<Character> findByIdAndUserId(UUID id, UUID userId);
     List<Character> findAllByCampaignId(UUID campaignId);

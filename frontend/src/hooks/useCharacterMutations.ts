@@ -269,3 +269,8 @@ export function useCharacterMutations(
     handleImportCharacters,
   };
 }
+
+export async function updateCharacterPortrait(id: string, key: string): Promise<Character> {
+  const response = await api.put<Character>(`/characters/${id}/portrait`, { portraitUrl: key });
+  return response.data;
+}

@@ -9,6 +9,8 @@ import com.chronicles.domain.jsonb.CharacterSheet;
 import com.chronicles.dto.character.CharacterRequest;
 import com.chronicles.dto.character.CharacterResponse;
 import com.chronicles.mapper.CharacterMapper;
+import com.chronicles.media.ImageScope;
+import com.chronicles.media.StoredImageRefService;
 import com.chronicles.repository.CampaignPlayerRepository;
 import com.chronicles.repository.CampaignRepository;
 import com.chronicles.repository.CharacterRepository;
@@ -52,6 +54,7 @@ public class CharacterService {
     private final CharacterMapper characterMapper;
     private final ObjectMapper objectMapper;
     private final ReviewTicketService reviewTicketService;
+    private final StoredImageRefService storedImageRefService;
 
     @Transactional(readOnly = true)
     public List<CharacterResponse> getCharactersForUser(User user) {
@@ -132,12 +135,31 @@ public class CharacterService {
         character.setClassKit(request.getClassKit());
         if (request.getLevel() != null) character.setCurrentLevel(request.getLevel());
         if (request.getXp() != null) character.setXp(request.getXp());
-        character.setPortraitUrl(request.getPortraitUrl());
         character.setCampaignId(request.getCampaignId());
 
         CharacterSheet updatedSheet = characterMapper.extractSheet(request);
         character.setSheet(updatedSheet);
 
+        Character saved = characterRepository.save(character);
+        return characterMapper.toResponse(saved);
+    }
+
+    @Transactional
+    public CharacterResponse updatePortrait(UUID id, String key, User user) {
+        Character character = characterRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));
+
+        if (!character.getUser().getId().equals(user.getId())) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Só o dono do personagem pode trocar o retrato.");
+        }
+
+        String resolvedKey = storedImageRefService.resolve(
+                key,
+                character.getPortraitUrl(),
+                ImageScope.personal(character.getUser().getId())
+        );
+
+        character.setPortraitUrl(resolvedKey);
         Character saved = characterRepository.save(character);
         return characterMapper.toResponse(saved);
     }

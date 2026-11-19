@@ -3,6 +3,7 @@ package com.chronicles.controller;
 import com.chronicles.domain.User;
 import com.chronicles.dto.character.CharacterRequest;
 import com.chronicles.dto.character.CharacterResponse;
+import com.chronicles.dto.character.PortraitRequest;
 import com.chronicles.service.CharacterService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
@@ -92,5 +93,15 @@ public class CharacterController {
             @AuthenticationPrincipal User user
     ) {
         return ResponseEntity.ok(characterService.levelUpCharacter(id, null, request, user));
+    }
+
+    @PutMapping("/{id}/portrait")
+    @Operation(summary = "Atualizar retrato do personagem", description = "Permite que apenas o dono do personagem atualize a imagem de retrato.")
+    public ResponseEntity<CharacterResponse> updatePortrait(
+            @PathVariable UUID id,
+            @Valid @RequestBody PortraitRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity.ok(characterService.updatePortrait(id, request.getPortraitUrl(), user));
     }
 }

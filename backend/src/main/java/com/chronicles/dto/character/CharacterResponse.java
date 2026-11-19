@@ -26,6 +26,7 @@ public class CharacterResponse {
     private Integer level;
     private Integer xp;
     private String portraitUrl;
+    private String portraitKey;
 
     private CharacterAttributes attributes;
     private StatusPoints statusPoints;

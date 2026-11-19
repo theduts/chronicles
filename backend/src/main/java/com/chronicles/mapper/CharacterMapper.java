@@ -4,15 +4,25 @@ import com.chronicles.domain.Character;
 import com.chronicles.domain.jsonb.CharacterSheet;
 import com.chronicles.dto.character.CharacterRequest;
 import com.chronicles.dto.character.CharacterResponse;
+import com.chronicles.media.MediaAssetService;
+import com.chronicles.media.MediaUrlBuilder;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 @Component
+@RequiredArgsConstructor
 public class CharacterMapper {
+
+    private final MediaUrlBuilder mediaUrlBuilder;
 
     public CharacterResponse toResponse(Character character) {
         if (character == null) return null;
         CharacterSheet sheet = character.getSheet();
         if (sheet == null) sheet = new CharacterSheet();
+
+        String column = character.getPortraitUrl();
+        String portraitKey = (column != null && MediaAssetService.STORAGE_KEY_PATTERN.matcher(column).matches()) ? column : null;
+        String portraitUrl = mediaUrlBuilder.publicUrlOrNull(column);
 
         return CharacterResponse.builder()
                 .id(character.getId())
@@ -21,7 +31,8 @@ public class CharacterMapper {
                 .classKit(character.getClassKit())
                 .level(character.getCurrentLevel())
                 .xp(character.getXp())
-                .portraitUrl(character.getPortraitUrl())
+                .portraitUrl(portraitUrl)
+                .portraitKey(portraitKey)
                 .isPendingDMReview(character.getIsPendingReview())
                 .pendingChanges(character.getProposedSheet())
                 .campaignId(character.getCampaignId())

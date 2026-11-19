@@ -62,6 +62,7 @@ export interface Character {
   level: number;
   xp: number;
   portraitUrl: string;
+  portraitKey?: string;
   campaignId?: string;
   userId?: string;
   attributes: CharacterAttributes;

@@ -19,4 +19,11 @@ public class MediaUrlBuilder {
     public String publicUrl(String key) {
         return publicBaseUrl + "/" + key;
     }
+
+    public String publicUrlOrNull(String key) {
+        if (key == null || !MediaAssetService.STORAGE_KEY_PATTERN.matcher(key).matches()) {
+            return null;
+        }
+        return publicUrl(key);
+    }
 }

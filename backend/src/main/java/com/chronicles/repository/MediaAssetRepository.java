@@ -2,7 +2,9 @@ package com.chronicles.repository;
 
 import com.chronicles.domain.MediaAsset;
 import com.chronicles.domain.MediaAssetStatus;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -17,6 +19,10 @@ import java.util.UUID;
 public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
 
     Optional<MediaAsset> findByStorageKey(String storageKey);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT m FROM MediaAsset m WHERE m.storageKey = :key")
+    Optional<MediaAsset> findByStorageKeyForUpdate(@Param("key") String key);
 
     @Query("SELECT COALESCE(SUM(m.sizeBytes), 0) FROM MediaAsset m WHERE m.ownerId = :ownerId AND m.campaignId IS NULL")
     long sumPersonalBytes(@Param("ownerId") UUID ownerId);
