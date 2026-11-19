@@ -100,4 +100,62 @@ class AdminAuditLoggerTest {
 
         assertThat(output.getAll()).doesNotContain("@example.com");
     }
+
+    @Test
+    @DisplayName("logImageRemoval grava linha [MEDIA-AUDIT] com todos os campos e sem e-mail")
+    void logImageRemoval_success(CapturedOutput output) {
+        User dm = user(dmId, Role.ROLE_USER);
+        UUID charId = UUID.randomUUID();
+        String key = "a1b2c3d4-e5f6-7890-abcd-ef1234567890.png";
+
+        logger.logImageRemoval("PORTRAIT_REMOVE_DM", dm, "character", charId, campaignId, targetId, key);
+
+        assertThat(output.getAll()).contains("[MEDIA-AUDIT] action=PORTRAIT_REMOVE_DM actorId=" + dmId
+                + " actorRole=ROLE_USER entity=character entityId=" + charId
+                + " campaignId=" + campaignId + " imageOwnerId=" + targetId + " key=" + key);
+        assertThat(output.getAll()).doesNotContain("@example.com");
+        assertThat(output.getAll()).doesNotContain("@");
+    }
+
+    @Test
+    @DisplayName("logImageRemoval com campos nulos renderiza 'none'")
+    void logImageRemoval_nullIds_rendersNone(CapturedOutput output) {
+        String key = "b2c3d4e5-f6a7-8901-bcde-f12345678901.jpg";
+
+        logger.logImageRemoval("IMAGE_CLEANUP", null, "campaign_lore", null, null, null, key);
+
+        assertThat(output.getAll()).contains("[MEDIA-AUDIT] action=IMAGE_CLEANUP actorId=none actorRole=none entity=campaign_lore entityId=none campaignId=none imageOwnerId=none key=" + key);
+    }
+
+    @Test
+    @DisplayName("logImageRemovalIfForeignAdmin grava quando admin em campanha alheia")
+    void logImageRemovalIfForeignAdmin_foreignAdmin_logs(CapturedOutput output) {
+        User admin = user(adminId, Role.ROLE_ADMIN);
+        User dm = user(dmId, Role.ROLE_USER);
+        Campaign campaign = campaignOf(dm);
+        UUID loreId = UUID.randomUUID();
+        String key = "c3d4e5f6-a7b8-9012-cdef-123456789012.png";
+
+        logger.logImageRemovalIfForeignAdmin("LORE_IMAGE_REMOVE_ADMIN", admin, campaign, "lore", loreId, key);
+
+        assertThat(output.getAll()).contains("[MEDIA-AUDIT] action=LORE_IMAGE_REMOVE_ADMIN actorId=" + adminId
+                + " actorRole=ROLE_ADMIN entity=lore entityId=" + loreId
+                + " campaignId=" + campaignId + " imageOwnerId=" + dmId + " key=" + key);
+        assertThat(output.getAll()).doesNotContain("@");
+    }
+
+    @Test
+    @DisplayName("logImageRemovalIfForeignAdmin não grava quando ator é usuário comum ou Mestre da campanha")
+    void logImageRemovalIfForeignAdmin_regularOrOwnDm_noLog(CapturedOutput output) {
+        User regular = user(UUID.randomUUID(), Role.ROLE_USER);
+        User adminDm = user(adminId, Role.ROLE_ADMIN);
+        Campaign campaign = campaignOf(adminDm);
+        UUID npcId = UUID.randomUUID();
+        String key = "d4e5f6a7-b8c9-0123-defa-123456789012.png";
+
+        logger.logImageRemovalIfForeignAdmin("NPC_IMAGE_REMOVE", regular, campaign, "npc", npcId, key);
+        logger.logImageRemovalIfForeignAdmin("NPC_IMAGE_REMOVE", adminDm, campaign, "npc", npcId, key);
+
+        assertThat(output.getAll()).doesNotContain("[MEDIA-AUDIT]");
+    }
 }

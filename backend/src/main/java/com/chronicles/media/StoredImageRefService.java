@@ -72,4 +72,14 @@ public class StoredImageRefService {
 
         return req;
     }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void release(String current) {
+        if (current == null || current.isBlank()) {
+            return;
+        }
+        mediaAssetRepository.findByStorageKeyForUpdate(current.trim())
+                .ifPresent(mediaAssetService::deleteAssetAndObject);
+    }
 }
+
