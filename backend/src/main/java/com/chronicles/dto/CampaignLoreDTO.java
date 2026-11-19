@@ -20,6 +20,7 @@ public class CampaignLoreDTO {
     private String title;
     private String description;
     private String imageUrl;
+    private String imageKey;
     private Boolean isVisible;
     private Map<String, Object> data;
     private Instant createdAt;

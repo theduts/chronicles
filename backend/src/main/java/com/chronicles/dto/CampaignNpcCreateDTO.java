@@ -1,5 +1,6 @@
 package com.chronicles.dto;
 
+import com.chronicles.media.StoredImageRef;
 import com.chronicles.validation.MaxJsonSize;
 import com.chronicles.validation.TextLimits;
 import jakarta.validation.constraints.NotBlank;
@@ -31,6 +32,7 @@ public class CampaignNpcCreateDTO {
     @Size(max = TextLimits.DESCRIPTION, message = "As anotações não podem exceder 300 caracteres")
     private String notes;
 
+    @StoredImageRef
     private String portraitUrl;
 
     @Builder.Default

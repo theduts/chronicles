@@ -6,7 +6,10 @@ import com.chronicles.domain.Role;
 import com.chronicles.domain.User;
 import com.chronicles.dto.CampaignLoreCreateDTO;
 import com.chronicles.dto.CampaignLoreDTO;
+import com.chronicles.media.MediaUrlBuilder;
+import com.chronicles.media.StoredImageRefService;
 import com.chronicles.repository.CampaignLoreRepository;
+import com.chronicles.repository.CampaignNpcRepository;
 import com.chronicles.repository.CampaignPlayerRepository;
 import com.chronicles.repository.CampaignRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +39,18 @@ class CampaignLoreServiceTest {
 
     @Mock
     private CampaignLoreRepository campaignLoreRepository;
+
+    @Mock
+    private CampaignNpcRepository campaignNpcRepository;
+
+    @Mock
+    private StoredImageRefService storedImageRefService;
+
+    @Mock
+    private MediaUrlBuilder mediaUrlBuilder;
+
+    @Mock
+    private AdminAuditLogger adminAuditLogger;
 
     @InjectMocks
     private CampaignLoreService campaignLoreService;
@@ -221,7 +236,7 @@ class CampaignLoreServiceTest {
         CampaignLoreCreateDTO request = CampaignLoreCreateDTO.builder()
                 .category("galeria")
                 .title("Foto")
-                .imageUrl("http://img/1.png")
+                .imageUrl("11111111-1111-1111-1111-111111111111.jpg")
                 .build();
 
         assertThatThrownBy(() -> campaignLoreService.createLore(campaignId, request, playerUser))

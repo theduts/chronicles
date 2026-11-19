@@ -103,7 +103,6 @@ class CampaignNpcControllerTest {
                 .occupation("Armeiro")
                 .description("Um experiente artesão de armas élficas.")
                 .notes("Guarda um mapa secreto sob a forja.")
-                .portraitUrl("https://example.com/garrick.png")
                 .isPersona(false)
                 .build();
 
@@ -217,7 +216,6 @@ class CampaignNpcControllerTest {
                 .race("Elfa")
                 .occupation("Maga de Batalha")
                 .description("Guardiã do círculo místico.")
-                .portraitUrl("https://example.com/elena.png")
                 .isPersona(false)
                 .build());
 

@@ -27,6 +27,8 @@ public class CampaignLoreCreateDTO {
 
     @Size(max = TextLimits.DESCRIPTION, message = "A descrição não pode exceder 300 caracteres")
     private String description;
+
+    @com.chronicles.media.StoredImageRef
     private String imageUrl;
 
     @Builder.Default

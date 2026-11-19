@@ -3,6 +3,8 @@ package com.chronicles.service;
 import com.chronicles.domain.*;
 import com.chronicles.dto.CampaignNpcCreateDTO;
 import com.chronicles.dto.CampaignNpcDTO;
+import com.chronicles.media.MediaUrlBuilder;
+import com.chronicles.media.StoredImageRefService;
 import com.chronicles.repository.CampaignLoreRepository;
 import com.chronicles.repository.CampaignNpcRepository;
 import com.chronicles.repository.CampaignPlayerRepository;
@@ -38,6 +40,15 @@ class CampaignNpcServiceTest {
 
     @Mock
     private CampaignLoreRepository campaignLoreRepository;
+
+    @Mock
+    private StoredImageRefService storedImageRefService;
+
+    @Mock
+    private MediaUrlBuilder mediaUrlBuilder;
+
+    @Mock
+    private AdminAuditLogger adminAuditLogger;
 
     @InjectMocks
     private CampaignNpcService campaignNpcService;
@@ -90,13 +101,17 @@ class CampaignNpcServiceTest {
             return npc;
         });
 
+        String validKey = "11111111-1111-1111-1111-111111111111.jpg";
+        when(storedImageRefService.resolve(any(), any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(mediaUrlBuilder.publicUrlOrNull(validKey)).thenReturn("http://localhost:9000/chronicles/" + validKey);
+
         CampaignNpcCreateDTO request = CampaignNpcCreateDTO.builder()
                 .name("Padre Gregorio")
                 .race("Humano")
                 .occupation("Sacerdote")
                 .description("Um padre enigmático da paróquia local.")
                 .notes("Guarda segredos sobre os vampiros da cidade.")
-                .portraitUrl("https://example.com/padre.jpg")
+                .portraitUrl(validKey)
                 .isPersona(false)
                 .build();
 
@@ -216,7 +231,7 @@ class CampaignNpcServiceTest {
                 .occupation("Comandante da Guarda")
                 .description("Guardião leal da cidadela.")
                 .notes("Gostaria de se rebelar contra o rei corrupto.")
-                .portraitUrl("https://example.com/valerius.jpg")
+                .portraitUrl("11111111-1111-1111-1111-111111111111.jpg")
                 .isPersona(false)
                 .build();
 
@@ -237,7 +252,7 @@ class CampaignNpcServiceTest {
         assertThat(savedLore.getCategory()).isEqualTo("persona");
         assertThat(savedLore.getTitle()).isEqualTo("Capitão Valerius");
         assertThat(savedLore.getDescription()).isEqualTo("Guardião leal da cidadela.");
-        assertThat(savedLore.getImageUrl()).isEqualTo("https://example.com/valerius.jpg");
+        assertThat(savedLore.getImageUrl()).isNull();
         assertThat(savedLore.getIsVisible()).isTrue();
         assertThat(savedLore.getData()).containsEntry("role", "Comandante da Guarda");
         assertThat(savedLore.getData()).containsEntry("race", "Humano");
@@ -258,7 +273,7 @@ class CampaignNpcServiceTest {
                 .name("NPC para Excluir")
                 .build();
 
-        when(campaignNpcRepository.findByIdAndCampaignId(npcId, campaignId))
+        when(campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId))
                 .thenReturn(Optional.of(npc));
 
         campaignNpcService.deleteNpc(campaignId, npcId, dmUser);
@@ -283,7 +298,7 @@ class CampaignNpcServiceTest {
         UUID npcId = UUID.randomUUID();
         when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
         CampaignNpc npc = CampaignNpc.builder().id(npcId).campaign(campaign).name("Valerius").isPersona(true).build();
-        when(campaignNpcRepository.findByIdAndCampaignId(npcId, campaignId)).thenReturn(Optional.of(npc));
+        when(campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId)).thenReturn(Optional.of(npc));
 
         CampaignLore persona = personaLoreOf(npcId);
         CampaignLore outra = personaLoreOf(UUID.randomUUID());
@@ -301,7 +316,7 @@ class CampaignNpcServiceTest {
         UUID npcId = UUID.randomUUID();
         when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
         CampaignNpc npc = CampaignNpc.builder().id(npcId).campaign(campaign).name("Valerius").isPersona(true).build();
-        when(campaignNpcRepository.findByIdAndCampaignId(npcId, campaignId)).thenReturn(Optional.of(npc));
+        when(campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId)).thenReturn(Optional.of(npc));
         when(campaignNpcRepository.save(any(CampaignNpc.class))).thenAnswer(i -> i.getArgument(0));
 
         CampaignLore persona = personaLoreOf(npcId);

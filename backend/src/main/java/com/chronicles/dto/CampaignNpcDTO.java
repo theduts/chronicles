@@ -21,6 +21,7 @@ public class CampaignNpcDTO {
     private String description;
     private String notes;
     private String portraitUrl;
+    private String portraitKey;
     private Boolean isPersona;
     private java.util.Map<String, Object> data;
     private Boolean isTemplate;

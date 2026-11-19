@@ -7,6 +7,10 @@ import com.chronicles.repository.CampaignLoreRepository;
 import com.chronicles.repository.CampaignNpcRepository;
 import com.chronicles.repository.CampaignPlayerRepository;
 import com.chronicles.repository.CampaignRepository;
+import com.chronicles.media.ImageScope;
+import com.chronicles.media.MediaAssetService;
+import com.chronicles.media.MediaUrlBuilder;
+import com.chronicles.media.StoredImageRefService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -24,6 +28,9 @@ public class CampaignNpcService {
     private final CampaignPlayerRepository campaignPlayerRepository;
     private final CampaignNpcRepository campaignNpcRepository;
     private final CampaignLoreRepository campaignLoreRepository;
+    private final StoredImageRefService storedImageRefService;
+    private final MediaUrlBuilder mediaUrlBuilder;
+    private final AdminAuditLogger adminAuditLogger;
 
     @Transactional(readOnly = true)
     public List<CampaignNpcDTO> getNpcsByCampaign(UUID campaignId, User user) {
@@ -85,6 +92,12 @@ public class CampaignNpcService {
     public CampaignNpcDTO createNpc(UUID campaignId, CampaignNpcCreateDTO request, User user) {
         Campaign campaign = validateCampaignAccess(campaignId, user, true);
 
+        String resolvedPortrait = storedImageRefService.resolve(
+                request.getPortraitUrl(),
+                null,
+                ImageScope.campaign(campaignId)
+        );
+
         CampaignNpc npc = CampaignNpc.builder()
                 .campaign(campaign)
                 .name(request.getName().trim())
@@ -92,7 +105,7 @@ public class CampaignNpcService {
                 .occupation(request.getOccupation() != null ? request.getOccupation().trim() : null)
                 .description(request.getDescription())
                 .notes(request.getNotes())
-                .portraitUrl(request.getPortraitUrl())
+                .portraitUrl(resolvedPortrait)
                 .isPersona(Boolean.TRUE.equals(request.getIsPersona()))
                 .data(request.getData() != null ? request.getData() : new HashMap<>())
                 .isTemplate(Boolean.TRUE.equals(request.getIsTemplate()))
@@ -111,15 +124,33 @@ public class CampaignNpcService {
     public CampaignNpcDTO updateNpc(UUID campaignId, UUID npcId, CampaignNpcCreateDTO request, User user) {
         Campaign campaign = validateCampaignAccess(campaignId, user, true);
 
-        CampaignNpc npc = campaignNpcRepository.findByIdAndCampaignId(npcId, campaignId)
+        CampaignNpc npc = campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "NPC não encontrado"));
+
+        String previous = npc.getPortraitUrl();
+        String resolvedPortrait = storedImageRefService.resolve(
+                request.getPortraitUrl(),
+                previous,
+                ImageScope.campaign(campaignId)
+        );
 
         npc.setName(request.getName().trim());
         npc.setRace(request.getRace() != null ? request.getRace().trim() : null);
         npc.setOccupation(request.getOccupation() != null ? request.getOccupation().trim() : null);
         npc.setDescription(request.getDescription());
         npc.setNotes(request.getNotes());
-        npc.setPortraitUrl(request.getPortraitUrl());
+        npc.setPortraitUrl(resolvedPortrait);
+
+        if (previous != null && !previous.equals(resolvedPortrait)) {
+            adminAuditLogger.logImageRemovalIfForeignAdmin(
+                    "ENTITY_IMAGE_REMOVE_ADMIN",
+                    user,
+                    campaign,
+                    "npc",
+                    npc.getId(),
+                    previous
+            );
+        }
 
         if (request.getIsPersona() != null) {
             npc.setIsPersona(request.getIsPersona());
@@ -146,10 +177,24 @@ public class CampaignNpcService {
     public void deleteNpc(UUID campaignId, UUID npcId, User user) {
         Campaign campaign = validateCampaignAccess(campaignId, user, true);
 
-        CampaignNpc npc = campaignNpcRepository.findByIdAndCampaignId(npcId, campaignId)
+        CampaignNpc npc = campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "NPC não encontrado"));
 
         removePersonaLore(campaign, npc);
+
+        String portraitKey = npc.getPortraitUrl();
+        if (portraitKey != null && !portraitKey.isBlank()) {
+            storedImageRefService.release(portraitKey);
+            adminAuditLogger.logImageRemovalIfForeignAdmin(
+                    "ENTITY_IMAGE_REMOVE_ADMIN",
+                    user,
+                    campaign,
+                    "npc",
+                    npc.getId(),
+                    portraitKey
+            );
+        }
+
         campaignNpcRepository.delete(npc);
     }
 
@@ -198,7 +243,7 @@ public class CampaignNpcService {
             loreEntry = personas.get(0);
             loreEntry.setTitle(npc.getName());
             loreEntry.setDescription(npc.getDescription());
-            loreEntry.setImageUrl(npc.getPortraitUrl());
+            loreEntry.setImageUrl(null);
             loreEntry.setData(data);
         } else {
             loreEntry = CampaignLore.builder()
@@ -206,7 +251,7 @@ public class CampaignNpcService {
                     .category("persona")
                     .title(npc.getName())
                     .description(npc.getDescription())
-                    .imageUrl(npc.getPortraitUrl())
+                    .imageUrl(null)
                     .isVisible(true)
                     .data(data)
                     .build();
@@ -240,6 +285,10 @@ public class CampaignNpcService {
     }
 
     private CampaignNpcDTO toDTO(CampaignNpc npc, boolean isDm) {
+        String col = npc.getPortraitUrl();
+        String portraitKey = (col != null && MediaAssetService.STORAGE_KEY_PATTERN.matcher(col).matches()) ? col : null;
+        String portraitUrl = mediaUrlBuilder.publicUrlOrNull(col);
+
         return CampaignNpcDTO.builder()
                 .id(npc.getId())
                 .campaignId(npc.getCampaign().getId())
@@ -248,7 +297,8 @@ public class CampaignNpcService {
                 .occupation(npc.getOccupation())
                 .description(npc.getDescription())
                 .notes(isDm ? npc.getNotes() : null) // Oculta notas secretas do mestre para jogadores
-                .portraitUrl(npc.getPortraitUrl())
+                .portraitUrl(portraitUrl)
+                .portraitKey(portraitKey)
                 .isPersona(npc.getIsPersona())
                 .data(isDm ? (npc.getData() != null ? npc.getData() : new HashMap<>()) : null) // Oculta dados de combate para jogadores
                 .isTemplate(npc.getIsTemplate())
