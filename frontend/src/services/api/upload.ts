@@ -1,5 +1,6 @@
 import { api } from '../api';
 import { canReleaseKey, mediaKeyFromUrl, publicBaseFromUpload } from './mediaKey';
+import { buildImportFromUrlBody } from '../../utils/imageField';
 
 export interface UploadImageResult {
   key: string;
@@ -24,6 +25,14 @@ export async function uploadImage(file: File, campaignId?: string): Promise<Uplo
   // Aprende a base pública do storage para reconhecer, nesta sessão, quais URLs guardadas são nossas.
   learnedPublicBaseUrl = publicBaseFromUpload(response.data?.url, response.data?.key) ?? learnedPublicBaseUrl;
 
+  return response.data;
+}
+
+export async function importImageFromUrl(url: string, campaignId?: string): Promise<UploadImageResult> {
+  const response = await api.post<UploadImageResult>(
+    '/uploads/images/from-url',
+    buildImportFromUrlBody(url, campaignId),
+  );
   return response.data;
 }
 
