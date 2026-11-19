@@ -33,9 +33,14 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ProblemDetail handleValidationException(MethodArgumentNotValidException ex) {
+        String detail = "Erro de validação nos campos informados";
+        if (ex.getBindingResult().getGlobalErrors() != null && !ex.getBindingResult().getGlobalErrors().isEmpty()) {
+            detail = ex.getBindingResult().getGlobalErrors().get(0).getDefaultMessage();
+        }
+
         ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
-                "Erro de validação nos campos informados"
+                detail
         );
         problemDetail.setTitle("Requisição Inválida");
         problemDetail.setType(URI.create("https://chronicles.rpg/errors/validation-error"));
