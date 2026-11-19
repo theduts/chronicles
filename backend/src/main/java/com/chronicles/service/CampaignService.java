@@ -367,7 +367,6 @@ public class CampaignService {
             if (proposed.getClassKit() != null) character.setClassKit(proposed.getClassKit());
             if (proposed.getLevel() != null) character.setCurrentLevel(proposed.getLevel());
             if (proposed.getXp() != null) character.setXp(proposed.getXp());
-            if (proposed.getPortraitUrl() != null) character.setPortraitUrl(proposed.getPortraitUrl());
 
             character.setSheet(proposed);
             character.setProposedSheet(null);

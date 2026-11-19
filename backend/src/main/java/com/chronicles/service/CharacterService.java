@@ -55,6 +55,7 @@ public class CharacterService {
     private final ObjectMapper objectMapper;
     private final ReviewTicketService reviewTicketService;
     private final StoredImageRefService storedImageRefService;
+    private final AdminAuditLogger adminAuditLogger;
 
     @Transactional(readOnly = true)
     public List<CharacterResponse> getCharactersForUser(User user) {
@@ -97,6 +98,12 @@ public class CharacterService {
         assertCanLinkCampaign(request.getCampaignId(), user);
         CharacterSheet sheet = characterMapper.extractSheet(request);
 
+        String resolvedPortrait = storedImageRefService.resolve(
+                request.getPortraitUrl(),
+                null,
+                ImageScope.personal(user.getId())
+        );
+
         Character character = Character.builder()
                 .user(user)
                 .campaignId(request.getCampaignId())
@@ -105,7 +112,7 @@ public class CharacterService {
                 .classKit(request.getClassKit())
                 .currentLevel(request.getLevel() != null ? request.getLevel() : 1)
                 .xp(request.getXp() != null ? request.getXp() : 0)
-                .portraitUrl(request.getPortraitUrl())
+                .portraitUrl(resolvedPortrait)
                 .isPendingReview(false)
                 .sheet(sheet)
                 .build();
@@ -171,6 +178,22 @@ public class CharacterService {
 
         if (!character.getUser().getId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o proprietário pode remover o personagem");
+        }
+
+        String portraitKey = character.getPortraitUrl();
+        if (portraitKey != null && !portraitKey.isBlank()) {
+            storedImageRefService.release(portraitKey);
+            if (user.getRole() == Role.ROLE_ADMIN && !character.getUser().getId().equals(user.getId())) {
+                adminAuditLogger.logImageRemoval(
+                        "CHARACTER_DELETE_ADMIN",
+                        user,
+                        "character",
+                        character.getId(),
+                        character.getCampaignId(),
+                        character.getUser().getId(),
+                        portraitKey
+                );
+            }
         }
 
         characterRepository.delete(character);
@@ -295,7 +318,6 @@ public class CharacterService {
             }
             if (request.getRace() != null) character.setRace(request.getRace());
             if (request.getClassKit() != null) character.setClassKit(request.getClassKit());
-            if (request.getPortraitUrl() != null) character.setPortraitUrl(request.getPortraitUrl());
         } else {
             CharacterSheet sheet = character.getSheet();
             if (sheet != null) {

@@ -29,6 +29,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -124,6 +125,7 @@ class ReviewTicketControllerTest {
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].status").value("PENDING"))
                 .andExpect(jsonPath("$[0].characterName").value("Kaelen"))
+                .andExpect(jsonPath("$[0].changes.portraitUrl").doesNotExist())
                 .andExpect(jsonPath("$[0].changes.attributes.for.natural.last").value(12))
                 .andExpect(jsonPath("$[0].changes.attributes.for.natural.new").value(14));
 
@@ -215,5 +217,37 @@ class ReviewTicketControllerTest {
         mockMvc.perform(get("/api/users/me/review-tickets").header(HttpHeaders.AUTHORIZATION, playerToken))
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].status").value("REJECTED"));
+    }
+
+    @Test
+    @DisplayName("FR-IMG-12: submit-review com qualquer portraitUrl nunca gera entrada portraitUrl em changes e não afeta a coluna")
+    void shouldNeverIncludePortraitUrlInReviewChanges() throws Exception {
+        String campaignId = createCampaign();
+        Character character = characterRepository.save(Character.builder()
+                .user(playerUser).campaignId(UUID.fromString(campaignId)).name("Kaelen")
+                .currentLevel(1).xp(0).portraitUrl("original-key.png")
+                .sheet(sheetWithForce(12)).build());
+
+        for (String portraitVal : List.of("https://x.example/a.png", "data:image/png;base64,abc", "some-other-key.png", "   ", "")) {
+            CharacterRequest submit = CharacterRequest.builder()
+                    .name("Kaelen").campaignId(UUID.fromString(campaignId))
+                    .portraitUrl(portraitVal)
+                    .attributes(CharacterAttributes.builder()
+                            .forAttr(AttributeRow.builder().natural(15).build()).build())
+                    .build();
+
+            mockMvc.perform(post("/api/characters/" + character.getId() + "/submit-review")
+                            .header(HttpHeaders.AUTHORIZATION, playerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(submit)))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(get("/api/users/me/review-tickets").header(HttpHeaders.AUTHORIZATION, playerToken))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[0].changes.portraitUrl").doesNotExist());
+
+            Character reloaded = characterRepository.findById(character.getId()).orElseThrow();
+            assertThat(reloaded.getPortraitUrl()).isEqualTo("original-key.png");
+        }
     }
 }

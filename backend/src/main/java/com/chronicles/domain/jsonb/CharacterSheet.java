@@ -20,7 +20,6 @@ public class CharacterSheet {
     private String classKit;
     private Integer level;
     private Integer xp;
-    private String portraitUrl;
 
     private String sex;
     private String weight;

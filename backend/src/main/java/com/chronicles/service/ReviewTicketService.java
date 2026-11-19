@@ -53,7 +53,7 @@ public class ReviewTicketService {
 
     /**
      * Ficha atual para comparação: o JSON da ficha completado com as colunas do personagem
-     * (nome, raça, kit, nível, XP, retrato), que ficam fora do JSON e gerariam falsas adições.
+     * (nome, raça, kit, nível, XP), que ficam fora do JSON e gerariam falsas adições.
      */
     private CharacterSheet baselineSheet(Character character) {
         CharacterSheet base = character.getSheet() == null
@@ -64,7 +64,6 @@ public class ReviewTicketService {
         if (base.getClassKit() == null) base.setClassKit(character.getClassKit());
         if (base.getLevel() == null) base.setLevel(character.getCurrentLevel());
         if (base.getXp() == null) base.setXp(character.getXp());
-        if (base.getPortraitUrl() == null) base.setPortraitUrl(character.getPortraitUrl());
         return base;
     }
 

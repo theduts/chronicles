@@ -75,7 +75,6 @@ public class CharacterMapper {
                 .classKit(request.getClassKit())
                 .level(request.getLevel())
                 .xp(request.getXp())
-                .portraitUrl(request.getPortraitUrl())
                 .sex(request.getSex())
                 .weight(request.getWeight())
                 .height(request.getHeight())
