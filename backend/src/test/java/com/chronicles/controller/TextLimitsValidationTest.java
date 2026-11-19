@@ -97,8 +97,8 @@ class TextLimitsValidationTest {
         jdbcTemplate.update("DELETE FROM campaign_chronicles");
         jdbcTemplate.update("DELETE FROM campaign_lore");
         jdbcTemplate.update("DELETE FROM campaign_npcs");
-        jdbcTemplate.update("DELETE FROM bestiary_monsters");
-        jdbcTemplate.update("DELETE FROM spells");
+        jdbcTemplate.update("DELETE FROM bestiary_monsters WHERE is_official = FALSE OR campaign_id IS NOT NULL");
+        jdbcTemplate.update("DELETE FROM spells WHERE is_official = FALSE");
         jdbcTemplate.update("DELETE FROM character_review_tickets");
         jdbcTemplate.update("DELETE FROM campaign_players");
         jdbcTemplate.update("DELETE FROM characters");
