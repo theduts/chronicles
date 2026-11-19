@@ -89,7 +89,7 @@ public class CharacterController {
     @Operation(summary = "Evoluir nível do personagem pelo Mestre", description = "Permite que apenas o Mestre da campanha em que o personagem está atrelado aprove/execute a evolução de nível.")
     public ResponseEntity<CharacterResponse> levelUpCharacter(
             @PathVariable UUID id,
-            @RequestBody(required = false) CharacterRequest request,
+            @Valid @RequestBody(required = false) CharacterRequest request,
             @AuthenticationPrincipal User user
     ) {
         return ResponseEntity.ok(characterService.levelUpCharacter(id, null, request, user));
@@ -103,5 +103,15 @@ public class CharacterController {
             @AuthenticationPrincipal User user
     ) {
         return ResponseEntity.ok(characterService.updatePortrait(id, request.getPortraitUrl(), user));
+    }
+
+    @DeleteMapping("/{id}/portrait")
+    @Operation(summary = "Remover retrato do personagem", description = "Permite que o dono, o Mestre vinculado ou administradores removam o retrato do personagem.")
+    public ResponseEntity<Void> removePortrait(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal User user
+    ) {
+        characterService.removePortrait(id, user);
+        return ResponseEntity.noContent().build();
     }
 }

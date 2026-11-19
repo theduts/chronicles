@@ -172,6 +172,71 @@ public class CharacterService {
     }
 
     @Transactional
+    public void removePortrait(UUID id, User actor) {
+        com.chronicles.repository.CharacterOwnership ownership = characterRepository.findOwnershipById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));
+
+        Character character;
+        UUID campaignId = ownership.getCampaignId();
+
+        if (ownership.getUserId().equals(actor.getId()) || actor.getRole() == Role.ROLE_ADMIN) {
+            character = characterRepository.findByIdForUpdate(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));
+        } else {
+            // Caminho do Mestre (D-05, D-06): a trava da campanha vem antes da trava do personagem (ordem campanha -> personagem -> asset)
+            if (campaignId == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado");
+            }
+            Campaign campaign = campaignRepository.findByIdForUpdate(campaignId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));
+
+            if (campaign.getDm() == null || !campaign.getDm().getId().equals(actor.getId())) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado");
+            }
+
+            character = characterRepository.findByIdForUpdate(id)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));
+
+            if (character.getCampaignId() == null || !character.getCampaignId().equals(campaignId)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado");
+            }
+        }
+
+        String key = character.getPortraitUrl();
+        if (key == null) {
+            return;
+        }
+
+        storedImageRefService.resolve(null, key, ImageScope.personal(character.getUser().getId()));
+        character.setPortraitUrl(null);
+        characterRepository.save(character);
+
+        if (!ownership.getUserId().equals(actor.getId())) {
+            if (actor.getRole() == Role.ROLE_ADMIN) {
+                adminAuditLogger.logImageRemoval(
+                        "PORTRAIT_REMOVE_ADMIN",
+                        actor,
+                        "character",
+                        id,
+                        character.getCampaignId(),
+                        character.getUser().getId(),
+                        key
+                );
+            } else {
+                adminAuditLogger.logImageRemoval(
+                        "PORTRAIT_REMOVE_DM",
+                        actor,
+                        "character",
+                        id,
+                        campaignId,
+                        character.getUser().getId(),
+                        key
+                );
+            }
+        }
+    }
+
+    @Transactional
     public void deleteCharacter(UUID id, User user) {
         Character character = characterRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));

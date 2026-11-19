@@ -564,5 +564,33 @@ class TextLimitsValidationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.errors.description").value("A descrição não pode exceder 300 caracteres"));
     }
+
+    @Test
+    @DisplayName("Character level-up: corpo com nome de 51 caracteres é recusado com 400; corpo ausente é aceito")
+    void shouldValidateCharacterLevelUpLimits() throws Exception {
+        Character character = characterRepository.save(Character.builder()
+                .name("Guerreiro Nível 1")
+                .user(testUser)
+                .campaignId(testCampaign.getId())
+                .currentLevel(1)
+                .xp(0)
+                .sheet(CharacterSheet.builder().level(1).xp(0).build())
+                .build());
+
+        CharacterRequest invalidReq = CharacterRequest.builder()
+                .name("N".repeat(51))
+                .build();
+
+        mockMvc.perform(post("/api/characters/{id}/level-up", character.getId())
+                        .header(HttpHeaders.AUTHORIZATION, jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(invalidReq)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.name").value("O nome do personagem não pode exceder 50 caracteres"));
+
+        mockMvc.perform(post("/api/characters/{id}/level-up", character.getId())
+                        .header(HttpHeaders.AUTHORIZATION, jwtToken))
+                .andExpect(status().isOk());
+    }
 }
 

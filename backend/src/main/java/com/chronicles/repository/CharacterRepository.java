@@ -19,6 +19,9 @@ public interface CharacterRepository extends JpaRepository<Character, UUID> {
     @Query("SELECT c FROM Character c WHERE c.id = :id")
     Optional<Character> findByIdForUpdate(@Param("id") UUID id);
 
+    @Query("SELECT c.user.id AS userId, c.campaignId AS campaignId FROM Character c WHERE c.id = :id")
+    Optional<CharacterOwnership> findOwnershipById(@Param("id") UUID id);
+
     List<Character> findAllByUserId(UUID userId);
     Optional<Character> findByIdAndUserId(UUID id, UUID userId);
     List<Character> findAllByCampaignId(UUID campaignId);
