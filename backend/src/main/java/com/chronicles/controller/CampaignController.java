@@ -4,6 +4,7 @@ import com.chronicles.domain.User;
 import com.chronicles.dto.campaign.AddPlayerRequest;
 import com.chronicles.dto.campaign.CampaignRequest;
 import com.chronicles.dto.campaign.CampaignResponse;
+import com.chronicles.dto.campaign.UpdateCampaignLoreRequest;
 import com.chronicles.dto.character.CharacterRequest;
 import com.chronicles.dto.character.CharacterResponse;
 import com.chronicles.exception.RateLimitedActionException;
@@ -82,10 +83,10 @@ public class CampaignController {
     @Operation(summary = "Atualizar história (lore) da campanha", description = "Atualiza o texto da lore da campanha (somente Mestre).")
     public ResponseEntity<CampaignResponse> updateCampaignLore(
             @PathVariable UUID id,
-            @RequestBody java.util.Map<String, String> body,
+            @Valid @RequestBody UpdateCampaignLoreRequest body,
             @AuthenticationPrincipal User user
     ) {
-        String lore = body != null ? body.get("lore") : null;
+        String lore = body != null ? body.getLore() : null;
         return ResponseEntity.ok(campaignService.updateCampaignLore(id, lore, user));
     }
 
@@ -168,7 +169,7 @@ public class CampaignController {
     public ResponseEntity<CharacterResponse> levelUpCharacter(
             @PathVariable UUID id,
             @PathVariable UUID characterId,
-            @RequestBody(required = false) CharacterRequest request,
+            @Valid @RequestBody(required = false) CharacterRequest request,
             @AuthenticationPrincipal User user
     ) {
         return ResponseEntity.ok(characterService.levelUpCharacter(characterId, id, request, user));

@@ -1,5 +1,6 @@
 package com.chronicles.dto;
 
+import com.chronicles.validation.TextLimits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -20,19 +21,21 @@ public class CampaignChronicleCreateDTO {
     private Integer sessionNumber;
 
     @NotBlank(message = "O título é obrigatório")
-    @Size(max = 200, message = "O título não pode exceder 200 caracteres")
+    @Size(max = TextLimits.SHORT, message = "O título não pode exceder 50 caracteres")
     private String title;
 
     private LocalDate sessionDate;
 
-    @Size(max = 150, message = "O local não pode exceder 150 caracteres")
+    @Size(max = TextLimits.SHORT, message = "O local não pode exceder 50 caracteres")
     private String location;
 
-    @Size(max = 255, message = "A missão não pode exceder 255 caracteres")
+    @Size(max = TextLimits.SHORT, message = "A missão não pode exceder 50 caracteres")
     private String mission;
 
     private String illustrationUrl;
 
     @NotBlank(message = "A narrativa é obrigatória")
+    @Size(max = TextLimits.LONG, message = "A narrativa não pode exceder 50.000 caracteres")
     private String narrative;
 }
+

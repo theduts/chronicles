@@ -1,5 +1,7 @@
 package com.chronicles.dto;
 
+import com.chronicles.validation.MaxJsonSize;
+import com.chronicles.validation.TextLimits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
@@ -16,18 +18,21 @@ import java.util.Map;
 public class CampaignLoreCreateDTO {
 
     @NotBlank(message = "A categoria é obrigatória")
-    @Size(max = 50, message = "A categoria não pode exceder 50 caracteres")
+    @Size(max = TextLimits.SHORT, message = "A categoria não pode exceder 50 caracteres")
     private String category;
 
     @NotBlank(message = "O título é obrigatório")
-    @Size(max = 150, message = "O título não pode exceder 150 caracteres")
+    @Size(max = TextLimits.SHORT, message = "O título não pode exceder 50 caracteres")
     private String title;
 
+    @Size(max = TextLimits.DESCRIPTION, message = "A descrição não pode exceder 300 caracteres")
     private String description;
     private String imageUrl;
 
     @Builder.Default
     private Boolean isVisible = true;
 
+    @MaxJsonSize(bytes = TextLimits.DATA_JSON_BYTES)
     private Map<String, Object> data;
 }
+
