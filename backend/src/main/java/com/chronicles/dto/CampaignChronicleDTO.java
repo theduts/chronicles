@@ -23,6 +23,7 @@ public class CampaignChronicleDTO {
     private LocalDate sessionDate;
     private String location;
     private String mission;
+    private String illustrationKey;
     private String illustrationUrl;
     private String narrative;
     private Instant createdAt;

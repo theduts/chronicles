@@ -41,6 +41,8 @@ public class CampaignService {
     private final UserRepository userRepository;
     private final AdminAuditLogger adminAuditLogger;
     private final com.chronicles.media.MediaAssetService mediaAssetService;
+    private final com.chronicles.media.StoredImageRefService storedImageRefService;
+    private final com.chronicles.media.MediaUrlBuilder mediaUrlBuilder;
 
     @Transactional(readOnly = true)
     public List<CampaignResponse> getCampaignsForUser(User user) {
@@ -86,6 +88,10 @@ public class CampaignService {
                     "Limite de " + MAX_CAMPAIGNS_PER_DM + " campanhas por Mestre atingido. Exclua uma campanha para criar outra.");
         }
 
+        if (request.getIlustracao() != null && !request.getIlustracao().isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Envie a ilustração depois de criar a campanha.");
+        }
+
         String inviteCode = generateUniqueInviteCode();
 
         Campaign campaign = Campaign.builder()
@@ -95,7 +101,7 @@ public class CampaignService {
                 .universe(request.getUniverso())
                 .currentAct(request.getCurrentAct() != null ? request.getCurrentAct() : "Ato I")
                 .lore(request.getLore())
-                .illustrationUrl(request.getIlustracao())
+                .illustrationUrl(null)
                 .inviteCode(inviteCode)
                 .isActive(true)
                 .build();
@@ -106,19 +112,37 @@ public class CampaignService {
 
     @Transactional
     public CampaignResponse updateCampaign(UUID id, CampaignRequest request, User user) {
-        Campaign campaign = campaignRepository.findById(id)
+        Campaign campaign = campaignRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         if (!campaign.getDm().getId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode alterar a campanha");
         }
 
+        String previous = campaign.getIllustrationUrl();
+        String resolvedIllustration = storedImageRefService.resolve(
+                request.getIlustracao(),
+                previous,
+                com.chronicles.media.ImageScope.campaign(id)
+        );
+
         campaign.setName(request.getName().trim());
         campaign.setSubtitle(request.getSubtitulo());
         campaign.setUniverse(request.getUniverso());
         if (request.getCurrentAct() != null) campaign.setCurrentAct(request.getCurrentAct());
         campaign.setLore(request.getLore());
-        campaign.setIllustrationUrl(request.getIlustracao());
+        campaign.setIllustrationUrl(resolvedIllustration);
+
+        if (previous != null && !previous.equals(resolvedIllustration)) {
+            adminAuditLogger.logImageRemovalIfForeignAdmin(
+                    "ENTITY_IMAGE_REMOVE_ADMIN",
+                    user,
+                    campaign,
+                    "campaign",
+                    id,
+                    previous
+            );
+        }
 
         Campaign saved = campaignRepository.save(campaign);
         return toResponse(saved, user);
@@ -427,6 +451,10 @@ public class CampaignService {
                         .build())
                 .toList();
 
+        String col = campaign.getIllustrationUrl();
+        String illustrationKey = (col != null && com.chronicles.media.MediaAssetService.STORAGE_KEY_PATTERN.matcher(col).matches()) ? col : null;
+        String publicUrl = mediaUrlBuilder.publicUrlOrNull(col);
+
         return CampaignResponse.builder()
                 .id(campaign.getId())
                 .name(campaign.getName())
@@ -437,7 +465,8 @@ public class CampaignService {
                 .universo(campaign.getUniverse())
                 .currentAct(campaign.getCurrentAct())
                 .lore(campaign.getLore())
-                .ilustracao(campaign.getIllustrationUrl())
+                .ilustracao(publicUrl)
+                .illustrationKey(illustrationKey)
                 .inviteCode(canSeeEmails ? campaign.getInviteCode() : null) // only the DM/admin may hand out the code (WR-01)
                 .isDm(isDm)
                 .build();

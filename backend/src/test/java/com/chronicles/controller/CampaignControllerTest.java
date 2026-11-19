@@ -70,6 +70,9 @@ class CampaignControllerTest {
     @Autowired
     private EntityManager entityManager;
 
+    @org.springframework.boot.test.mock.mockito.MockBean
+    private com.chronicles.service.FileStorageService fileStorageService;
+
     private User dmUser;
     private String dmToken;
 
@@ -531,6 +534,18 @@ class CampaignControllerTest {
                 .andExpect(jsonPath("$", hasSize(2)));
     }
 
+    private byte[] createValidPngBytes() throws Exception {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(10, 10, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        java.awt.Graphics2D g = img.createGraphics();
+        g.setColor(java.awt.Color.CYAN);
+        g.fillRect(0, 0, 10, 10);
+        g.dispose();
+
+        java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(img, "png", baos);
+        return baos.toByteArray();
+    }
+
     @Test
     @DisplayName("PATCH /api/campaigns/{id}/lore deve atualizar a história da campanha com sucesso pelo DM")
     void shouldUpdateCampaignLoreSuccessfully() throws Exception {
@@ -539,7 +554,6 @@ class CampaignControllerTest {
                 .subtitulo("Subtítulo")
                 .universo("Medieval")
                 .lore("História inicial")
-                .ilustracao("https://images.example.com/banner.jpg")
                 .build();
 
         MvcResult createResult = mockMvc.perform(post("/api/campaigns")
@@ -548,10 +562,35 @@ class CampaignControllerTest {
                         .content(objectMapper.writeValueAsString(createRequest)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.lore").value("História inicial"))
-                .andExpect(jsonPath("$.illustrationUrl").value("https://images.example.com/banner.jpg"))
                 .andReturn();
 
         String campaignId = objectMapper.readTree(createResult.getResponse().getContentAsString()).get("id").asText();
+
+        byte[] bytes = createValidPngBytes();
+        org.springframework.mock.web.MockMultipartFile file = new org.springframework.mock.web.MockMultipartFile("file", "banner.png", MediaType.IMAGE_PNG_VALUE, bytes);
+        MvcResult uploadResult = mockMvc.perform(multipart("/api/uploads/images")
+                        .file(file)
+                        .param("campaignId", campaignId)
+                        .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String key = objectMapper.readTree(uploadResult.getResponse().getContentAsString()).get("key").asText();
+
+        CampaignRequest updateRequest = CampaignRequest.builder()
+                .name("Campanha Lore Teste")
+                .subtitulo("Subtítulo")
+                .universo("Medieval")
+                .lore("História inicial")
+                .ilustracao(key)
+                .build();
+
+        mockMvc.perform(put("/api/campaigns/" + campaignId)
+                        .header(HttpHeaders.AUTHORIZATION, dmToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(updateRequest)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.illustrationKey").value(key))
+                .andExpect(jsonPath("$.illustrationUrl").value(org.hamcrest.Matchers.endsWith(key)));
 
         java.util.Map<String, String> patchBody = java.util.Map.of("lore", "História atualizada e épica dos reinos ancestrais.");
 
@@ -562,7 +601,8 @@ class CampaignControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(campaignId))
                 .andExpect(jsonPath("$.lore").value("História atualizada e épica dos reinos ancestrais."))
-                .andExpect(jsonPath("$.illustrationUrl").value("https://images.example.com/banner.jpg"));
+                .andExpect(jsonPath("$.illustrationKey").value(key))
+                .andExpect(jsonPath("$.illustrationUrl").value(org.hamcrest.Matchers.endsWith(key)));
 
         // Player cannot patch lore
         mockMvc.perform(patch("/api/campaigns/" + campaignId + "/lore")

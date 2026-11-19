@@ -22,6 +22,7 @@ public class CampaignResponse {
     private String currentAct;
     private String lore;
     private String ilustracao;
+    private String illustrationKey;
     private String inviteCode;
     private Boolean isDm;
 

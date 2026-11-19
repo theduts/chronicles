@@ -192,4 +192,22 @@ class MediaAssetDeleteTest {
 
         verify(fileStorageService, times(1)).remove(key);
     }
+
+    @Test
+    @DisplayName("Dono tenta apagar asset CONFIRMED: 409 Conflict 'Esta imagem está em uso...', linha mantida e storage.remove nunca chamado")
+    void delete_confirmedAsset_returns409AndKeepsRow() throws Exception {
+        MediaAsset asset = mediaAssetService.reserve(owner.getId(), null, dummyImage(500));
+        asset.setStatus(com.chronicles.domain.MediaAssetStatus.CONFIRMED);
+        mediaAssetRepository.save(asset);
+        String key = asset.getStorageKey();
+
+        mockMvc.perform(delete("/api/uploads/images/{key}", key)
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Esta imagem está em uso. Remova-a na tela onde ela aparece."));
+
+        Optional<MediaAsset> afterDelete = mediaAssetRepository.findByStorageKey(key);
+        assertThat(afterDelete).isPresent();
+        verify(fileStorageService, never()).remove(key);
+    }
 }

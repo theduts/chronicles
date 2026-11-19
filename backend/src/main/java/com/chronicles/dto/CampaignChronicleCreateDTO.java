@@ -32,6 +32,7 @@ public class CampaignChronicleCreateDTO {
     @Size(max = TextLimits.SHORT, message = "A missão não pode exceder 50 caracteres")
     private String mission;
 
+    @com.chronicles.media.StoredImageRef
     private String illustrationUrl;
 
     @NotBlank(message = "A narrativa é obrigatória")

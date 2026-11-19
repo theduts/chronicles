@@ -125,6 +125,9 @@ public class MediaAssetService {
         if (!asset.getOwnerId().equals(user.getId())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Imagem não encontrada");
         }
+        if (asset.getStatus() == MediaAssetStatus.CONFIRMED) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Esta imagem está em uso. Remova-a na tela onde ela aparece.");
+        }
         mediaAssetRepository.delete(asset);
         removeObjectAfterCommit(key);
     }

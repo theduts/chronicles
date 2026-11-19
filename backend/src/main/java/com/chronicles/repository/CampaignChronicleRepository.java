@@ -13,6 +13,14 @@ public interface CampaignChronicleRepository extends JpaRepository<CampaignChron
     List<CampaignChronicle> findByCampaignIdOrderBySessionNumberAsc(UUID campaignId);
     List<CampaignChronicle> findByCampaignId(UUID campaignId);
     Optional<CampaignChronicle> findByIdAndCampaignId(UUID id, UUID campaignId);
+
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("SELECT c FROM CampaignChronicle c WHERE c.id = :id AND c.campaign.id = :campaignId")
+    Optional<CampaignChronicle> findByIdAndCampaignIdForUpdate(
+            @org.springframework.data.repository.query.Param("id") UUID id,
+            @org.springframework.data.repository.query.Param("campaignId") UUID campaignId
+    );
+
     boolean existsByCampaignIdAndSessionNumber(UUID campaignId, Integer sessionNumber);
     void deleteAllByCampaignId(UUID campaignId);
 }

@@ -26,6 +26,7 @@ public class CampaignRequest {
     @Size(max = TextLimits.LONG, message = "A história da campanha não pode exceder 50.000 caracteres")
     private String lore;
 
+    @com.chronicles.media.StoredImageRef
     @com.fasterxml.jackson.annotation.JsonAlias({"illustrationUrl", "ilustration_url", "illustration_url"})
     private String ilustracao;
 }

@@ -42,6 +42,15 @@ class CampaignChronicleServiceTest {
     @Mock
     private CampaignChronicleRepository campaignChronicleRepository;
 
+    @Mock
+    private com.chronicles.media.StoredImageRefService storedImageRefService;
+
+    @Mock
+    private com.chronicles.media.MediaUrlBuilder mediaUrlBuilder;
+
+    @Mock
+    private AdminAuditLogger adminAuditLogger;
+
     private Clock clock;
     private CampaignChronicleService campaignChronicleService;
 
@@ -54,11 +63,15 @@ class CampaignChronicleServiceTest {
     @BeforeEach
     void setUp() {
         clock = Clock.fixed(Instant.parse("2026-10-01T12:00:00Z"), ZoneOffset.UTC);
+        lenient().when(storedImageRefService.resolve(any(), any(), any())).thenAnswer(i -> i.getArgument(0));
         campaignChronicleService = new CampaignChronicleService(
                 campaignRepository,
                 campaignPlayerRepository,
                 campaignChronicleRepository,
-                clock
+                clock,
+                storedImageRefService,
+                mediaUrlBuilder,
+                adminAuditLogger
         );
         campaignId = UUID.randomUUID();
 

@@ -28,6 +28,9 @@ public class CampaignChronicleService {
     private final CampaignPlayerRepository campaignPlayerRepository;
     private final CampaignChronicleRepository campaignChronicleRepository;
     private final Clock clock;
+    private final com.chronicles.media.StoredImageRefService storedImageRefService;
+    private final com.chronicles.media.MediaUrlBuilder mediaUrlBuilder;
+    private final AdminAuditLogger adminAuditLogger;
 
     @Transactional(readOnly = true)
     public List<CampaignChronicleDTO> getChroniclesByCampaign(UUID campaignId, User user) {
@@ -52,6 +55,12 @@ public class CampaignChronicleService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Já existe uma crônica para a sessão " + request.getSessionNumber());
         }
 
+        String resolvedIllustration = storedImageRefService.resolve(
+                request.getIllustrationUrl(),
+                null,
+                com.chronicles.media.ImageScope.campaign(campaignId)
+        );
+
         CampaignChronicle chronicle = CampaignChronicle.builder()
                 .campaign(campaign)
                 .author(user)
@@ -60,7 +69,7 @@ public class CampaignChronicleService {
                 .sessionDate(request.getSessionDate() != null ? request.getSessionDate() : LocalDate.now(clock))
                 .location(request.getLocation())
                 .mission(request.getMission())
-                .illustrationUrl(request.getIllustrationUrl())
+                .illustrationUrl(resolvedIllustration)
                 .narrative(request.getNarrative())
                 .build();
 
@@ -69,15 +78,22 @@ public class CampaignChronicleService {
 
     @Transactional
     public CampaignChronicleDTO updateChronicle(UUID campaignId, UUID chronicleId, CampaignChronicleCreateDTO request, User user) {
-        validateCampaignAccess(campaignId, user, true);
+        Campaign campaign = validateCampaignAccess(campaignId, user, true);
 
-        CampaignChronicle chronicle = campaignChronicleRepository.findByIdAndCampaignId(chronicleId, campaignId)
+        CampaignChronicle chronicle = campaignChronicleRepository.findByIdAndCampaignIdForUpdate(chronicleId, campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Crônica não encontrada"));
 
         if (!chronicle.getSessionNumber().equals(request.getSessionNumber()) &&
                 campaignChronicleRepository.existsByCampaignIdAndSessionNumber(campaignId, request.getSessionNumber())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Já existe uma crônica para a sessão " + request.getSessionNumber());
         }
+
+        String previous = chronicle.getIllustrationUrl();
+        String resolvedIllustration = storedImageRefService.resolve(
+                request.getIllustrationUrl(),
+                previous,
+                com.chronicles.media.ImageScope.campaign(campaignId)
+        );
 
         chronicle.setSessionNumber(request.getSessionNumber());
         chronicle.setTitle(request.getTitle().trim());
@@ -86,18 +102,42 @@ public class CampaignChronicleService {
         }
         chronicle.setLocation(request.getLocation());
         chronicle.setMission(request.getMission());
-        chronicle.setIllustrationUrl(request.getIllustrationUrl());
+        chronicle.setIllustrationUrl(resolvedIllustration);
         chronicle.setNarrative(request.getNarrative());
+
+        if (previous != null && !previous.equals(resolvedIllustration)) {
+            adminAuditLogger.logImageRemovalIfForeignAdmin(
+                    "ENTITY_IMAGE_REMOVE_ADMIN",
+                    user,
+                    campaign,
+                    "chronicle",
+                    chronicle.getId(),
+                    previous
+            );
+        }
 
         return toDTO(campaignChronicleRepository.save(chronicle));
     }
 
     @Transactional
     public void deleteChronicle(UUID campaignId, UUID chronicleId, User user) {
-        validateCampaignAccess(campaignId, user, true);
+        Campaign campaign = validateCampaignAccess(campaignId, user, true);
 
-        CampaignChronicle chronicle = campaignChronicleRepository.findByIdAndCampaignId(chronicleId, campaignId)
+        CampaignChronicle chronicle = campaignChronicleRepository.findByIdAndCampaignIdForUpdate(chronicleId, campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Crônica não encontrada"));
+
+        String key = chronicle.getIllustrationUrl();
+        if (key != null && !key.isBlank()) {
+            storedImageRefService.release(key);
+            adminAuditLogger.logImageRemovalIfForeignAdmin(
+                    "ENTITY_IMAGE_REMOVE_ADMIN",
+                    user,
+                    campaign,
+                    "chronicle",
+                    chronicle.getId(),
+                    key
+            );
+        }
 
         campaignChronicleRepository.delete(chronicle);
     }
@@ -124,6 +164,10 @@ public class CampaignChronicleService {
     }
 
     private CampaignChronicleDTO toDTO(CampaignChronicle chronicle) {
+        String col = chronicle.getIllustrationUrl();
+        String illustrationKey = (col != null && com.chronicles.media.MediaAssetService.STORAGE_KEY_PATTERN.matcher(col).matches()) ? col : null;
+        String illustrationUrl = mediaUrlBuilder.publicUrlOrNull(col);
+
         return CampaignChronicleDTO.builder()
                 .id(chronicle.getId())
                 .campaignId(chronicle.getCampaign().getId())
@@ -134,7 +178,8 @@ public class CampaignChronicleService {
                 .sessionDate(chronicle.getSessionDate())
                 .location(chronicle.getLocation())
                 .mission(chronicle.getMission())
-                .illustrationUrl(chronicle.getIllustrationUrl())
+                .illustrationKey(illustrationKey)
+                .illustrationUrl(illustrationUrl)
                 .narrative(chronicle.getNarrative())
                 .createdAt(chronicle.getCreatedAt())
                 .updatedAt(chronicle.getUpdatedAt())
