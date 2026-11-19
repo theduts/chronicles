@@ -6,9 +6,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCampaignReviewTickets } from '../hooks/useReviewTickets';
 import { ReviewTicketDiff } from './ReviewTicketDiff';
 import { api } from '../services/api';
-import { uploadImage, deleteImage, isDefinitiveReject } from '../services/api/upload';
-import { updateCharacterPortrait } from '../hooks/useCharacterMutations';
+import { deleteImage } from '../services/api/upload';
+import { updateCharacterPortrait, removeCharacterPortrait } from '../hooks/useCharacterMutations';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
+import ImageField from './ImageField';
+import { isAdminUser } from '../utils/roles';
+import { useAppStore } from '../store/useAppStore';
+import { queryClient } from '../queryClient';
 import { Trash2, Shirt, PawPrint, TrendingUp, BookOpen, BookMarked, Download, Edit, Unlock, Lock } from 'lucide-react';
 import { Character, CharacterAttributes, AttributeRow, StatPoint, SkillRow, ActiveScreen, Spell, CompanionSkill, CompanionAnimal, MontariaEspecial, Familiar, Campaign } from '../types';
 import CustomSelect from './CustomSelect';
@@ -1281,8 +1285,6 @@ export default function CharacterEditorView({
   const [selectedEnhancement, setSelectedEnhancement] = useState<AprimoramentoJSONEntry | null>(null);
   const [selectedLevel, setSelectedLevel] = useState<AprimoramentoNivel | null>(null);
   const [shakeSave, setShakeSave] = useState(false);
-  const [customPortrait, setCustomPortrait] = useState('');
-  const [showPortraitSelector, setShowPortraitSelector] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
 
   // Perícias Modal states
@@ -1371,12 +1373,40 @@ export default function CharacterEditorView({
     );
   };
 
+  const user = useAppStore((s) => s.user);
   const [isPortraitModalOpen, setIsPortraitModalOpen] = useState(false);
+  const [portraitBusy, setPortraitBusy] = useState(false);
+
+  const isOwner = !characterId || Boolean(user?.id && editedChar.userId === user.id);
+  const isDmOfCampaign = Boolean(
+    userRole === 'dm' &&
+    editedChar.campaignId &&
+    (availableCampaigns || []).find((c) => c.id === editedChar.campaignId)?.isDm
+  );
+  const isDmModeration = Boolean(
+    isDmOfCampaign &&
+    !isOwner &&
+    editedChar.userId &&
+    editedChar.userId !== user?.id
+  );
+  const isAdmin = isAdminUser(user);
+  const isAdminModeration = Boolean(isAdmin && !isOwner);
+
+  const canRemovePortrait = Boolean(isOwner || isDmModeration || isAdminModeration);
+  const portraitRemoveActor: 'owner' | 'dm-moderation' | 'admin' = isDmModeration
+    ? 'dm-moderation'
+    : isAdminModeration
+    ? 'admin'
+    : 'owner';
+
+  const campaignOfChar = (availableCampaigns || []).find((c) => c.id === editedChar.campaignId);
+  const playerSummary = campaignOfChar?.players?.find((p) => p.userId === editedChar.userId);
+  const ownerDisplayName = playerSummary?.name;
+
   const [has_pending_magic_enchant, setHasPendingMagicEnchant] = useState(false);
   const [isComoJogarModalOpen, setIsComoJogarModalOpen] = useState(false);
   const [isRegrasCriacaoModalOpen, setIsRegrasCriacaoModalOpen] = useState(false);
   const [isDotsMenuOpen, setIsDotsMenuOpen] = useState(false);
-  const [modalPortraitUrl, setModalPortraitUrl] = useState('');
   
   // Grimório Spellbook states and handlers
   const [isGrimorioModalOpen, setIsGrimorioModalOpen] = useState(false);
@@ -2183,11 +2213,9 @@ export default function CharacterEditorView({
     toast.success('Feitiço apagado do grimório.');
   };
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const bgTextareaRef = useRef<HTMLTextAreaElement>(null);
   const bgContentRef = useRef<HTMLDivElement>(null);
 
-  const [portraitError, setPortraitError] = useState(false);
   const { data: regrasNovoPersonagemRule } = useQuery<{ markdown: string }>({
     queryKey: ['system-rules', 'regras_novo_personagem'],
     queryFn: async () => {
@@ -2239,12 +2267,6 @@ export default function CharacterEditorView({
   }, [regrasJogoRule]);
   const [openItems, setOpenItems] = useState<Record<number, boolean>>({});
   const [focusedField, setFocusedField] = useState<{ attrKey: keyof CharacterAttributes, field: 'penalidade' | 'bonusRacial' } | null>(null);
-
-  useEffect(() => {
-    setPortraitError(false);
-  }, [editedChar.portraitUrl]);
-
-
 
   const handleOpenCompanionAnimalModal = () => {
     const comp = editedChar.companionAnimal || {
@@ -3443,8 +3465,6 @@ export default function CharacterEditorView({
   const allowedSkillsPoints = calculatedPointsMax + extraPericias;
   const remainingSkillsPoints = allowedSkillsPoints - totalSpentSkillsPoints;
 
-  const hasValidPortrait = editedChar.portraitUrl && editedChar.portraitUrl.trim() !== '' && !portraitError;
-
   // Companion Diff variables
   const isReviewMode = !!(userRole === 'dm' && originalChar && originalChar.isPendingDMReview);
 
@@ -3551,12 +3571,6 @@ export default function CharacterEditorView({
     return combined;
   })();
 
-  useEffect(() => {
-    if (isPortraitModalOpen) {
-      setModalPortraitUrl(editedChar.portraitUrl || '');
-    }
-  }, [isPortraitModalOpen, editedChar.portraitUrl]);
-
   // Sync background box height
   useEffect(() => {
     if (isLocked && (editedChar.background || '').length > 700) {
@@ -3578,46 +3592,6 @@ export default function CharacterEditorView({
       textarea.style.height = `${Math.max(120, textarea.scrollHeight)}px`;
     }
   }, [editedChar.background]);
-
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (editedChar.id && editedChar.id.trim()) {
-      let uploadedKey: string | null = null;
-      try {
-        const uploadResult = await uploadImage(file);
-        uploadedKey = uploadResult.key;
-        const updated = await updateCharacterPortrait(editedChar.id, uploadResult.key);
-
-        setEditedChar(prev => ({
-          ...prev,
-          portraitUrl: updated.portraitUrl,
-          portraitKey: updated.portraitKey,
-        }));
-        setModalPortraitUrl(updated.portraitUrl || '');
-        queryClient.invalidateQueries({ queryKey: ['characters'] });
-        queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
-      } catch (error) {
-        showApiErrorToast(error);
-        if (uploadedKey && isDefinitiveReject(error)) {
-          deleteImage(uploadedKey).catch(() => undefined);
-        }
-      } finally {
-        if (e.target) {
-          e.target.value = '';
-        }
-      }
-    } else {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        const base64String = reader.result as string;
-        setModalPortraitUrl(base64String);
-        handleDemographicChange('portraitUrl', base64String);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
 
   // Clean and parse fields to pure numbers before submitting or downloading
   const cleanCharacterForSaving = (char: Character): Character => {
@@ -3986,7 +3960,8 @@ export default function CharacterEditorView({
                 classKit: match.pendingChanges.classKit ?? match.classKit,
                 level: match.pendingChanges.level ?? match.level,
                 xp: match.pendingChanges.xp ?? match.xp,
-                portraitUrl: match.pendingChanges.portraitUrl ?? match.portraitUrl,
+                portraitUrl: match.portraitUrl,
+                portraitKey: match.portraitKey,
                 campaignId: match.campaignId,
                 userId: match.userId,
                 isPendingDMReview: true,
@@ -5546,15 +5521,6 @@ export default function CharacterEditorView({
     onSave(finalChar);
   };
 
-  const handleCustomPortraitSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (customPortrait.trim()) {
-      handleDemographicChange('portraitUrl', customPortrait.trim());
-      setCustomPortrait('');
-      setShowPortraitSelector(false);
-    }
-  };
-
   const conPts = Number(editedChar.attributes?.con?.pontosGastos) || 0;
   const forPts = Number(editedChar.attributes?.for?.pontosGastos) || 0;
   const calculatedHP = Math.ceil((conPts + forPts) / 2) + extraPvBonus;
@@ -5920,6 +5886,7 @@ export default function CharacterEditorView({
                           level: match.pendingChanges.level ?? match.level,
                           xp: match.pendingChanges.xp ?? match.xp,
                           portraitUrl: match.portraitUrl,
+                          portraitKey: match.portraitKey,
                           campaignId: match.campaignId,
                           userId: match.userId,
                           isPendingDMReview: match.isPendingDMReview,
@@ -7959,43 +7926,43 @@ export default function CharacterEditorView({
         <div className="lg:col-span-4 space-y-8 flex flex-col h-full sheet-right-col">
 
 
-          {/* Portrait Photo Section (Clickable) */}
-          <div className="bg-surface-container border border-outline-variant p-5 space-y-4 sheet-block-picture">
-            <div 
-              onClick={() => {
-                if (!isLocked) setIsPortraitModalOpen(true);
+          {/* Portrait Photo Section (ImageField) */}
+          <div className="bg-surface-container border border-outline-variant p-5 space-y-4 sheet-block-picture" title="Clique para ver as ações do retrato">
+            <ImageField
+              label="Retrato"
+              variant="portrait"
+              editable={false}
+              imageKey={editedChar.portraitKey || null}
+              imageUrl={editedChar.portraitUrl || null}
+              removalMode="immediate"
+              subjectName={editedChar.name || 'Personagem'}
+              ownerName={ownerDisplayName}
+              canRemove={canRemovePortrait}
+              removeActor={portraitRemoveActor}
+              showSwap={isOwner}
+              onSwapRequest={() => setIsPortraitModalOpen(true)}
+              onChange={async (newKey, newUrl) => {
+                if (newKey === null && newUrl === null) {
+                  if (editedChar.id && editedChar.id.trim()) {
+                    try {
+                      await removeCharacterPortrait(editedChar.id);
+                    } catch (err: any) {
+                      const status = err?.response?.status;
+                      if (status === 403 || status === 404) {
+                        toast.error('Não foi possível remover. A imagem não está mais disponível para você.');
+                        queryClient.invalidateQueries({ queryKey: ['characters'] });
+                      }
+                      throw err;
+                    }
+                  }
+                  setEditedChar((prev) => ({
+                    ...prev,
+                    portraitUrl: '',
+                    portraitKey: undefined,
+                  }));
+                }
               }}
-              className={`aspect-[4/5] bg-surface-container-lowest border border-outline-variant/60 relative overflow-hidden group rounded-none shadow-lg transition-all duration-500 ease-out ${
-                isLocked ? 'cursor-default' : 'cursor-pointer hover:scale-[1.02] hover:border-primary hover:shadow-primary/10 hover:shadow-2xl'
-              }`}
-              title={isLocked ? undefined : "Clique para editar o retrato"}
-            >
-              {!hasValidPortrait ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center p-4 bg-surface-container transition-colors duration-500 group-hover:bg-surface-container-high">
-                  <div className="w-16 h-16 rounded-full bg-outline-variant/10 border border-outline-variant/30 flex items-center justify-center mb-1 transition-all duration-500 group-hover:border-primary/50 group-hover:bg-primary/5">
-                    <span className="material-symbols-outlined text-primary text-4xl transition-transform duration-500 group-hover:scale-110">person</span>
-                  </div>
-                  <span className="text-caption font-sans font-bold tracking-wider text-outline uppercase transition-colors duration-500 group-hover:text-primary">
-                    {!editedChar.portraitUrl ? "Adicionar Retrato" : "Retrato Indisponível"}
-                  </span>
-                  {!isLocked && (
-                    <span className="text-micro text-outline-variant/60 font-sans italic transition-colors duration-500 group-hover:text-outline-variant">
-                      Clique para definir
-                    </span>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <img
-                    alt="Retrato da alma"
-                    className="w-full h-full object-cover filter contrast-[1.05]  transition-all duration-700 opacity-95 group-hover:scale-105 group-hover:opacity-100"
-                    source-alt="Portrait visual"
-                    src={editedChar.portraitUrl}
-                    onError={() => setPortraitError(true)}
-                  />
-                </>
-              )}
-            </div>
+            />
           </div>
 
           {/* Perícias (Skills) Tracker */}
@@ -9885,6 +9852,7 @@ export default function CharacterEditorView({
                               level: match.pendingChanges.level ?? match.level,
                               xp: match.pendingChanges.xp ?? match.xp,
                               portraitUrl: match.portraitUrl,
+                              portraitKey: match.portraitKey,
                               campaignId: match.campaignId,
                               userId: match.userId,
                               isPendingDMReview: match.isPendingDMReview,
@@ -10992,118 +10960,91 @@ export default function CharacterEditorView({
       />
 
       {/* Portrait Custom Modal */}
-    <AnimatePresence>
-      {isPortraitModalOpen && (
-        <ModalOverlay className="fixed inset-0 bg-black/85 flex items-center justify-center z-[999] backdrop-blur-sm p-4">
-          <div className="bg-surface-container border border-outline-variant max-w-sm w-full p-6 space-y-6 shadow-2xl relative flex flex-col rounded-none">
-            {/* Modal Header */}
-            <div className="flex justify-between items-center border-b border-outline-variant/50 pb-3">
-              <h3 className="font-serif text-base text-primary uppercase tracking-wider font-semibold">
-                Editar Retrato
-              </h3>
-              <button
-                type="button"
-                onClick={() => setIsPortraitModalOpen(false)}
-                className="text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer material-symbols-outlined text-lg"
-              >
-                close
-              </button>
-            </div>
-
-            {/* Modal Portrait Image View */}
-            <div className="aspect-[4/5] max-h-[260px] bg-surface-container border border-outline-variant/60 relative overflow-hidden mx-auto shadow-inner rounded-none w-full">
-              {!modalPortraitUrl ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center p-4 bg-surface-container-low">
-                  <span className="material-symbols-outlined text-primary text-3xl">upload</span>
-                  <span className="text-caption font-sans font-bold tracking-wider text-on-surface-variant/70 dark:text-outline uppercase">
-                    Sem imagem definida
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <img
-                    alt="Previa do Retrato"
-                    className="w-full h-full object-cover filter contrast-[1.05]"
-                    src={modalPortraitUrl}
-                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-background/40 via-transparent to-transparent"></div>
-                </>
-              )}
-              
-              {/* Edit Icon (Pencil) overlay representing edit state */}
-              <div className="absolute right-3 bottom-3 bg-surface-container/90 text-primary border border-primary/50 w-8 h-8 flex items-center justify-center shadow-md z-10 rounded-none">
-                <span className="material-symbols-outlined text-sm">edit</span>
-              </div>
-            </div>
-
-            {/* Action Buttons: Upload and Link */}
-            <div className="space-y-4">
-              <div className="flex gap-2">
-                {/* Upload Action */}
+      <AnimatePresence>
+        {isPortraitModalOpen && (
+          <ModalOverlay
+            className="fixed inset-0 bg-black/85 flex items-center justify-center z-[999] backdrop-blur-sm p-4"
+            onClick={() => {
+              if (portraitBusy) return;
+              if (!editedChar.id && editedChar.portraitKey) {
+                deleteImage(editedChar.portraitKey).catch(() => undefined);
+                setEditedChar((prev) => ({ ...prev, portraitKey: undefined, portraitUrl: '' }));
+              }
+              setIsPortraitModalOpen(false);
+            }}
+          >
+            <div
+              className="bg-surface-container border border-outline-variant max-w-sm w-full p-6 space-y-6 shadow-2xl relative flex flex-col rounded-none"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Modal Header */}
+              <div className="flex justify-between items-center border-b border-outline-variant/50 pb-3">
+                <h3 className="font-serif text-base text-primary uppercase tracking-wider font-semibold">
+                  Editar Retrato
+                </h3>
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex-1 py-2 px-3 border border-outline-variant text-caption font-sans font-bold uppercase tracking-wider text-on-surface-variant hover:text-on-surface hover:border-white transition-colors flex items-center justify-center gap-1.5 cursor-pointer rounded-none bg-surface-container-low"
-                  title="Upload de imagem local"
-                >
-                  <span className="material-symbols-outlined text-sm">upload</span>
-                  <span>Upload</span>
-                </button>
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  accept="image/*"
-                  onChange={handleFileUpload}
-                  className="hidden"
-                />
-
-                {/* Link Action Indicator */}
-                <div
-                  className="flex-1 py-1.5 px-3 border border-primary/40 text-caption font-sans font-bold uppercase tracking-wider text-primary flex items-center justify-center gap-1.5 rounded-none bg-primary-container bg-opacity-5 cursor-default select-none"
-                >
-                  <span className="material-symbols-outlined text-sm text-primary">link</span>
-                  <span>Link de Rede</span>
-                </div>
-              </div>
-
-              {/* Space below for the input link */}
-              <div className="space-y-1.5">
-                <label className="text-micro font-sans font-bold text-outline uppercase tracking-wider flex items-center gap-1">
-                  <span className="material-symbols-outlined text-caption">link</span>
-                  Insira a URL da Imagem Abaixo:
-                </label>
-                <>
-<input maxLength={50}
-                  type="url"
-                  value={modalPortraitUrl}
-                  onChange={(e) => {
-                    setModalPortraitUrl(e.target.value);
-                    handleDemographicChange('portraitUrl', e.target.value);
+                  disabled={portraitBusy}
+                  onClick={() => {
+                    if (portraitBusy) return;
+                    if (!editedChar.id && editedChar.portraitKey) {
+                      deleteImage(editedChar.portraitKey).catch(() => undefined);
+                      setEditedChar((prev) => ({ ...prev, portraitKey: undefined, portraitUrl: '' }));
+                    }
+                    setIsPortraitModalOpen(false);
                   }}
-                  placeholder="Cole a URL da Imagem personalizada..."
-                  className={`w-full bg-surface-container border border-outline-variant text-xs text-on-surface px-3 py-2.5 placeholder:text-on-surface-variant/70 dark:placeholder:text-outline-variant/30 focus:ring-1 focus:ring-primary outline-none focus:border-primary rounded-none ${modalPortraitUrl?.length >= 50 ? '!text-red-500' : ''}`}
-                />
-{modalPortraitUrl?.length >= 50 && (
-      <div className="w-full text-right text-micro text-red-500 font-bold animate-pulse mt-0.5 pr-1">
-        Limite atingido (50)
-      </div>
-    )}
-</>
+                  className="text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer material-symbols-outlined text-lg disabled:opacity-50"
+                  aria-label="Fechar"
+                >
+                  close
+                </button>
               </div>
-            </div>
 
-            {/* Finalize button */}
-            <button
-              type="button"
-              onClick={() => setIsPortraitModalOpen(false)}
-              className="w-full py-2.5 bg-primary-container text-on-primary-container font-sans text-xs font-bold uppercase tracking-widest hover:brightness-110 active:scale-95 transition-all cursor-pointer border border-primary/30 rounded-none text-center"
-            >
-              Confirmar Retrato
-            </button>
-          </div>
-        </ModalOverlay>
-      )}
+              {/* ImageField inside Modal */}
+              <ImageField
+                label="Retrato do Personagem"
+                variant="portrait"
+                editable={true}
+                showRemove={false}
+                canRemove={false}
+                removeActor="owner"
+                imageKey={editedChar.portraitKey || null}
+                imageUrl={editedChar.portraitUrl || null}
+                originalKey={editedChar.id ? editedChar.portraitKey || null : null}
+                helpNote={!editedChar.id ? 'O retrato é salvo junto com o personagem.' : undefined}
+                onBusyChange={setPortraitBusy}
+                disabled={portraitBusy}
+                onChange={async (key, url) => {
+                  if (editedChar.id && editedChar.id.trim() && key) {
+                    const updated = await updateCharacterPortrait(editedChar.id, key);
+                    setEditedChar((prev) => ({
+                      ...prev,
+                      portraitUrl: updated.portraitUrl,
+                      portraitKey: updated.portraitKey,
+                    }));
+                    toast.success('Retrato atualizado');
+                  } else {
+                    setEditedChar((prev) => ({
+                      ...prev,
+                      portraitKey: key || undefined,
+                      portraitUrl: url || '',
+                    }));
+                  }
+                }}
+              />
+
+              {/* Finalize button */}
+              <button
+                type="button"
+                disabled={portraitBusy}
+                onClick={() => setIsPortraitModalOpen(false)}
+                className="w-full py-2.5 bg-primary-container text-on-primary-container font-sans text-xs font-bold uppercase tracking-widest hover:brightness-110 active:scale-95 transition-all cursor-pointer border border-primary/30 rounded-none text-center disabled:opacity-50"
+              >
+                Concluir
+              </button>
+            </div>
+          </ModalOverlay>
+        )}
       </AnimatePresence>
 
       {/* Enhancements Selection Modal */}

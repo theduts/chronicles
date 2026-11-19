@@ -139,7 +139,7 @@ export default function ImageField({
 
   const defaultEmptyHeading =
     variant === 'portrait'
-      ? editable
+      ? (editable || (showSwap && onSwapRequest))
         ? 'Adicionar Retrato'
         : 'Sem retrato'
       : 'Nenhuma imagem';
@@ -148,7 +148,7 @@ export default function ImageField({
 
   const defaultEmptySubtitle =
     variant === 'portrait'
-      ? editable
+      ? (editable || (showSwap && onSwapRequest))
         ? 'Clique para definir'
         : ''
       : editable
@@ -320,6 +320,7 @@ export default function ImageField({
             aria-expanded={showActions}
             onClick={() => setShowActions((v) => !v)}
             disabled={disabled || busyMode !== null}
+            title={variant === 'portrait' ? 'Clique para ver as ações do retrato' : undefined}
             className={`block w-full border border-outline-variant/60 rounded-none overflow-hidden text-left cursor-pointer transition-colors focus:outline-none focus:border-primary ${
               variant === 'portrait' ? 'aspect-[4/5] bg-surface-container-low' : 'h-32 bg-black/60'
             }`}
@@ -334,7 +335,23 @@ export default function ImageField({
           </button>
         ) : (
           <div
+            onClick={() => {
+              if (showSwap && onSwapRequest && !disabled && busyMode === null) {
+                onSwapRequest();
+              }
+            }}
+            role={showSwap && onSwapRequest ? 'button' : undefined}
+            tabIndex={showSwap && onSwapRequest ? 0 : undefined}
+            onKeyDown={(e) => {
+              if (showSwap && onSwapRequest && !disabled && busyMode === null && (e.key === 'Enter' || e.key === ' ')) {
+                e.preventDefault();
+                onSwapRequest();
+              }
+            }}
+            title={showSwap && onSwapRequest ? 'Clique para adicionar o retrato' : undefined}
             className={`flex flex-col items-center justify-center p-4 border border-outline-variant/60 rounded-none select-none text-center ${
+              showSwap && onSwapRequest ? 'cursor-pointer hover:border-primary transition-colors' : ''
+            } ${
               variant === 'portrait' ? 'aspect-[4/5] bg-surface-container-low' : 'h-32 w-full bg-black/60'
             }`}
           >

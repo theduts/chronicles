@@ -6,6 +6,7 @@ import { api } from '../services/api';
 import * as errorUtils from './useApiErrorToast';
 import { toast } from 'sonner';
 import { REVIEW_TICKETS_KEY } from './useReviewTickets';
+import { queryClient as globalQueryClient } from '../queryClient';
 
 export function useCharacterMutations(
   user: User | null,
@@ -30,7 +31,12 @@ export function useCharacterMutations(
 
   const createCharacterMutation = useMutation({
     mutationFn: async (newChar: Character) => {
-      const response = await api.post<Character>('/characters', newChar);
+      const { portraitKey, portraitUrl: _pu, ...rest } = newChar as any;
+      const payload = {
+        ...rest,
+        ...(portraitKey ? { portraitUrl: portraitKey } : {}),
+      };
+      const response = await api.post<Character>('/characters', payload);
       return response.data;
     },
     onSuccess: () => {
@@ -54,7 +60,8 @@ export function useCharacterMutations(
 
   const updateCharacterMutation = useMutation({
     mutationFn: async ({ id, char }: { id: string; char: Character }) => {
-      const response = await api.put<Character>(`/characters/${id}`, char);
+      const { portraitKey: _pk, portraitUrl: _pu, ...payload } = char as any;
+      const response = await api.put<Character>(`/characters/${id}`, payload);
       return response.data;
     },
     onSuccess: () => {
@@ -78,7 +85,8 @@ export function useCharacterMutations(
 
   const submitReviewMutation = useMutation({
     mutationFn: async ({ id, char }: { id: string; char: Character }) => {
-      const response = await api.post<Character>(`/characters/${id}/submit-review`, char);
+      const { portraitKey: _pk, portraitUrl: _pu, ...payload } = char as any;
+      const response = await api.post<Character>(`/characters/${id}/submit-review`, payload);
       return response.data;
     },
     onSuccess: () => {
@@ -162,7 +170,8 @@ export function useCharacterMutations(
 
   const levelUpCharacterMutation = useMutation({
     mutationFn: async ({ id, char }: { id: string; char?: Partial<Character> }) => {
-      const response = await api.post(`/characters/${id}/level-up`, char);
+      const { portraitKey: _pk, portraitUrl: _pu, ...payload } = (char || {}) as any;
+      const response = await api.post(`/characters/${id}/level-up`, payload);
       return response.data;
     },
     onSuccess: (data) => {
@@ -283,5 +292,14 @@ export function useCharacterMutations(
 
 export async function updateCharacterPortrait(id: string, key: string): Promise<Character> {
   const response = await api.put<Character>(`/characters/${id}/portrait`, { portraitUrl: key });
+  globalQueryClient.invalidateQueries({ queryKey: ['characters'] });
+  globalQueryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
   return response.data;
 }
+
+export async function removeCharacterPortrait(id: string): Promise<void> {
+  await api.delete(`/characters/${id}/portrait`);
+  globalQueryClient.invalidateQueries({ queryKey: ['characters'] });
+  globalQueryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+}
+
