@@ -48,6 +48,7 @@ export interface CampaignNpcItem {
   occupation?: string;
   description?: string;
   notes?: string;
+  portraitKey?: string;
   portraitUrl?: string;
   image?: string; // alias para compatibilidade com a UI
   isPersona?: boolean;
@@ -63,7 +64,8 @@ export interface CampaignNpcInput {
   occupation?: string;
   description?: string;
   notes?: string;
-  portraitUrl?: string;
+  /** Armazena a chave de storage (ou null para remover a imagem). */
+  portraitUrl?: string | null;
   isPersona?: boolean;
   isTemplate?: boolean;
   data?: NpcCombatData;
@@ -108,7 +110,7 @@ export async function getCampaignNpcs(
 }
 
 export async function createCampaignNpc(campaignId: string, payload: CampaignNpcInput): Promise<CampaignNpcItem> {
-  const response = await api.post<CampaignNpcItem>(`/campaigns/${campaignId}/npcs`, payload);
+  const response = await api.post<CampaignNpcItem>(`/campaigns/${campaignId}/npcs`, payload, { skipGlobalErrorToast: true });
   return response.data;
 }
 
@@ -117,7 +119,7 @@ export async function updateCampaignNpc(
   npcId: string,
   payload: CampaignNpcInput
 ): Promise<CampaignNpcItem> {
-  const response = await api.put<CampaignNpcItem>(`/campaigns/${campaignId}/npcs/${npcId}`, payload);
+  const response = await api.put<CampaignNpcItem>(`/campaigns/${campaignId}/npcs/${npcId}`, payload, { skipGlobalErrorToast: true });
   return response.data;
 }
 

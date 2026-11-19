@@ -4,7 +4,6 @@ import { toast } from 'sonner';
 import {
   Search,
   User,
-  Upload,
   SquareUserRound,
   ChevronDown,
   Trash2,
@@ -22,6 +21,12 @@ import Modal from './Modal';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import { ActionButton, SaveButton, AddButton, DeleteButton } from './ActionButtons';
 import ImageWithFallback from './ImageWithFallback';
+import ImageField from './ImageField';
+import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
+import { uploadKeyToDiscard } from '../utils/imageField';
+import { isAdminUser } from '../utils/roles';
+import { deleteImage, isDefinitiveReject } from '../services/api/upload';
+import { useAppStore } from '../store/useAppStore';
 import {
   useCampaignNpcs,
   useSystemNpcTemplates,
@@ -395,6 +400,10 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
   const bulkDeleteMutation = useBulkDeleteNpcsMutation(activeCampaignId);
   const promoteMutation = usePromoteNpcMutation(activeCampaignId);
 
+  const user = useAppStore((s) => s.user);
+  const canRemove = true;
+  const removeActor = user?.role === 'ROLE_ADMIN' ? 'admin' : 'owner';
+
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [editingNpc, setEditingNpc] = useState<CampaignNpcItem | null>(null);
@@ -405,7 +414,10 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
   const [npcOccupation, setNpcOccupation] = useState('');
   const [npcDescription, setNpcDescription] = useState('');
   const [npcNotes, setNpcNotes] = useState('');
-  const [npcImage, setNpcImage] = useState('');
+  const [npcImage, setNpcImage] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [originalImageKey, setOriginalImageKey] = useState<string | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [npcCampaignId, setNpcCampaignId] = useState(activeCampaignId);
   const [hasCombatStats, setHasCombatStats] = useState(false);
   const [isStatusAccordionOpen, setIsStatusAccordionOpen] = useState(true);
@@ -453,16 +465,10 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
     setNpcCampaignId(activeCampaignId);
   }, [activeCampaignId]);
 
-  const handleNpcFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') {
-          setNpcImage(reader.result);
-        }
-      };
-      reader.readAsDataURL(file);
+  const discardPendingImage = () => {
+    const discard = uploadKeyToDiscard(originalImageKey, npcImage.key);
+    if (discard) {
+      deleteImage(discard).catch(() => {});
     }
   };
 
@@ -630,7 +636,6 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
         occupation: npcOccupation.trim() || 'Modelo',
         description: npcDescription.trim() || `Template personalizado: ${templateName.trim()}`,
         notes: npcNotes.trim(),
-        portraitUrl: npcImage.trim() || undefined,
         isTemplate: true,
         data: combatData,
       });
@@ -689,18 +694,28 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
     }
   };
 
+  const handleCloseModal = () => {
+    if (imageBusy) return;
+    discardPendingImage();
+    setShowModal(false);
+    setFieldErrors({});
+  };
+
   const handleOpenCreateModal = () => {
     if (!activeCampaignId) {
       toast.error('Selecione ou crie uma campanha antes de registrar um NPC!');
       return;
     }
+    discardPendingImage();
     setEditingNpc(null);
     setNpcName('');
     setNpcRace('');
     setNpcOccupation('');
     setNpcDescription('');
     setNpcNotes('');
-    setNpcImage('');
+    setNpcImage({ key: null, url: null });
+    setOriginalImageKey(null);
+    setFieldErrors({});
     setNpcCampaignId(activeCampaignId);
     setHasCombatStats(false);
     setIsStatusAccordionOpen(true);
@@ -731,13 +746,18 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
   };
 
   const handleOpenEditModal = (npc: CampaignNpcItem) => {
+    discardPendingImage();
     setEditingNpc(npc);
     setNpcName(npc.name);
     setNpcRace(npc.race || '');
     setNpcOccupation(npc.occupation || '');
     setNpcDescription(npc.description || '');
     setNpcNotes(npc.notes || '');
-    setNpcImage(npc.image || npc.portraitUrl || '');
+    const initialKey = npc.portraitKey || null;
+    const initialUrl = npc.portraitUrl || npc.image || null;
+    setNpcImage({ key: initialKey, url: initialUrl });
+    setOriginalImageKey(initialKey);
+    setFieldErrors({});
     setNpcCampaignId(npc.campaignId || activeCampaignId);
     const hasCombat = !!(
       npc.data &&
@@ -836,13 +856,13 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
       occupation: npcOccupation.trim() || 'Desconhecida',
       description: npcDescription.trim(),
       notes: npcNotes.trim(),
-      portraitUrl: npcImage.trim() || undefined,
+      portraitUrl: npcImage.key ?? null,
       data: combatData,
     };
 
     try {
       if (editingNpc) {
-        await updateMutation.mutateAsync({
+        const updated = await updateMutation.mutateAsync({
           npcId: editingNpc.id,
           payload: {
             ...payload,
@@ -850,12 +870,46 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
             isTemplate: editingNpc.isTemplate,
           },
         });
+        setOriginalImageKey(updated.portraitKey ?? null);
+        setNpcImage({ key: updated.portraitKey ?? null, url: updated.portraitUrl ?? updated.image ?? null });
       } else {
-        await createMutation.mutateAsync(payload);
+        const created = await createMutation.mutateAsync(payload);
+        setOriginalImageKey(created.portraitKey ?? null);
+        setNpcImage({ key: created.portraitKey ?? null, url: created.portraitUrl ?? created.image ?? null });
       }
       setShowModal(false);
-    } catch (err) {
+      setFieldErrors({});
+    } catch (err: any) {
       console.error('Erro ao salvar NPC:', err);
+      if (!editingNpc && isDefinitiveReject(err)) {
+        discardPendingImage();
+      }
+      const data = err?.response?.data;
+      if (data?.errors && typeof data.errors === 'object') {
+        const errors = data.errors as Record<string, string>;
+        setFieldErrors(errors);
+        const renderedFields = ['name', 'race', 'occupation', 'description', 'notes', 'portraitUrl', 'data'];
+        let scrolled = false;
+        for (const field of renderedFields) {
+          if (errors[field]) {
+            const el = document.getElementById(`npc-field-${field}`);
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              scrolled = true;
+              break;
+            }
+          }
+        }
+        const errorKeys = Object.keys(errors);
+        const unrenderedKey = errorKeys.find((k) => !renderedFields.includes(k) || !document.getElementById(`npc-field-${k}`));
+        if (!scrolled && unrenderedKey) {
+          toast.error(errors[unrenderedKey]);
+        }
+      } else if (data?.detail) {
+        toast.error(data.detail);
+      } else {
+        toast.error(editingNpc ? 'Erro ao atualizar NPC.' : 'Erro ao criar NPC.');
+      }
     }
   };
 
@@ -1001,7 +1055,7 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
       {/* Create / Edit Modal */}
       <Modal
         isOpen={showModal}
-        onClose={() => setShowModal(false)}
+        onClose={handleCloseModal}
         title={editingNpc ? 'Editar NPC' : 'Registrar Novo NPC'}
         icon={<User className="w-5 h-5 text-primary" />}
         maxWidth="max-w-2xl"
@@ -1013,7 +1067,7 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
               <DeleteButton
                 type="button"
                 onClick={() => {
-                  setShowModal(false);
+                  handleCloseModal();
                   handleDelete(editingNpc);
                 }}
                 label="Remover NPC"
@@ -1023,7 +1077,7 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
                 type="submit"
                 label={updateMutation.isPending ? 'Salvando...' : 'Salvar NPC'}
                 variant="primary-ghost"
-                disabled={updateMutation.isPending}
+                disabled={imageBusy || updateMutation.isPending}
               />
             </div>
           ) : (
@@ -1032,7 +1086,7 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
                 type="submit"
                 label={createMutation.isPending ? 'Salvando...' : 'Salvar NPC'}
                 variant="primary-ghost"
-                disabled={createMutation.isPending}
+                disabled={imageBusy || createMutation.isPending}
               />
             </div>
           )
@@ -1040,7 +1094,7 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
       >
         <div className="space-y-4">
           {/* Name */}
-          <div className="flex flex-col gap-1.5">
+          <div id="npc-field-name" className="flex flex-col gap-1.5">
             <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
               Nome do NPC *
             </label>
@@ -1048,104 +1102,144 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
               <input
                 type="text"
                 required
-                maxLength={50}
+                maxLength={TEXT_LIMITS.SHORT}
                 placeholder="Ex: Padre Gregorio"
                 value={npcName}
-                onChange={(e) => setNpcName(e.target.value)}
-                className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
+                onChange={(e) => {
+                  setNpcName(e.target.value);
+                  if (fieldErrors.name) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.name;
+                      return next;
+                    });
+                  }
+                }}
+                className={`w-full bg-surface-container border ${fieldErrors.name ? 'border-error' : 'border-outline-variant'} text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
               />
-              {npcName.length >= 50 && (
+              {npcName.length >= TEXT_LIMITS.SHORT && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {limitReachedLabel(TEXT_LIMITS.SHORT)}
                 </div>
+              )}
+              {fieldErrors.name && (
+                <p role="alert" className="text-xs text-error mt-1 break-words">
+                  {fieldErrors.name}
+                </p>
               )}
             </div>
           </div>
 
           {/* Race and Occupation Row */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="flex flex-col gap-1.5 flex-1">
+            <div id="npc-field-race" className="flex flex-col gap-1.5 flex-1">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
                 Raça / Espécie
               </label>
               <div className="w-full">
                 <input
                   type="text"
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   placeholder="Ex: Humano, Vampiro, Elfo"
                   value={npcRace}
-                  onChange={(e) => setNpcRace(e.target.value)}
-                  className={`${npcRace.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
+                  onChange={(e) => {
+                    setNpcRace(e.target.value);
+                    if (fieldErrors.race) {
+                      setFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.race;
+                        return next;
+                      });
+                    }
+                  }}
+                  className={`w-full bg-surface-container border ${fieldErrors.race ? 'border-error' : 'border-outline-variant'} ${npcRace.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
                 />
-                {npcRace.length >= 50 && (
+                {npcRace.length >= TEXT_LIMITS.SHORT && (
                   <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                    Limite atingido (50)
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
                   </div>
+                )}
+                {fieldErrors.race && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {fieldErrors.race}
+                  </p>
                 )}
               </div>
             </div>
-            <div className="flex flex-col gap-1.5 flex-1">
+            <div id="npc-field-occupation" className="flex flex-col gap-1.5 flex-1">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
                 Ocupação / Papel
               </label>
               <div className="w-full">
                 <input
                   type="text"
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   placeholder="Ex: Informante, Sacerdote"
                   value={npcOccupation}
-                  onChange={(e) => setNpcOccupation(e.target.value)}
-                  className={`${npcOccupation.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
+                  onChange={(e) => {
+                    setNpcOccupation(e.target.value);
+                    if (fieldErrors.occupation) {
+                      setFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.occupation;
+                        return next;
+                      });
+                    }
+                  }}
+                  className={`w-full bg-surface-container border ${fieldErrors.occupation ? 'border-error' : 'border-outline-variant'} ${npcOccupation.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
                 />
-                {npcOccupation.length >= 50 && (
+                {npcOccupation.length >= TEXT_LIMITS.SHORT && (
                   <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                    Limite atingido (50)
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
                   </div>
+                )}
+                {fieldErrors.occupation && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {fieldErrors.occupation}
+                  </p>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Image Upload / Link */}
-          <div className="flex flex-col gap-1.5">
-            <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
-              Imagem do NPC (URL ou Upload)
-            </label>
-            <div className="flex gap-2 items-center">
-              <div className="w-full">
-                <input
-                  type="text"
-                  maxLength={500}
-                  placeholder="Cole o link da imagem (https://...)"
-                  value={npcImage.startsWith('data:image') ? '[Imagem carregada via upload]' : npcImage}
-                  onChange={(e) => setNpcImage(e.target.value)}
-                  className={`${!npcImage.startsWith('data:image') && npcImage.length >= 500 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
-                />
-                {!npcImage.startsWith('data:image') && npcImage.length >= 500 && (
-                  <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                    Limite atingido (500)
-                  </div>
-                )}
+          {/* Image */}
+          <div id="npc-field-portraitUrl" className="flex flex-col gap-1.5">
+            {activeCampaignId ? (
+              <ImageField
+                label="Imagem do NPC"
+                variant="banner"
+                campaignId={activeCampaignId}
+                removalMode="on-save"
+                imageKey={npcImage.key}
+                imageUrl={npcImage.url}
+                originalKey={originalImageKey}
+                canRemove={canRemove}
+                removeActor={removeActor}
+                emptyNote={originalImageKey && !npcImage.key ? 'A imagem será apagada ao salvar.' : undefined}
+                onChange={(key, url) => {
+                  setNpcImage({ key, url });
+                  if (fieldErrors.portraitUrl) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.portraitUrl;
+                      return next;
+                    });
+                  }
+                }}
+                onBusyChange={setImageBusy}
+                disabled={createMutation.isPending || updateMutation.isPending}
+              />
+            ) : (
+              <div className="p-4 bg-surface-container border border-outline-variant text-center">
+                <p className="text-xs text-on-surface-variant font-sans">
+                  Imagens exigem uma campanha selecionada.
+                </p>
               </div>
-              <label className="px-3.5 py-2.5 bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-xs font-sans font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0 flex items-center gap-1.5">
-                <Upload className="w-3.5 h-3.5 text-primary" />
-                <span>Upload</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleNpcFileUpload}
-                  className="hidden"
-                />
-              </label>
-            </div>
-            {npcImage && npcImage.trim() !== '' && (
-              <div className="mt-2 h-32 w-full bg-black/60 border border-outline-variant/40 overflow-hidden flex items-center justify-center relative p-1">
-                <ImageWithFallback
-                  src={npcImage}
-                  alt="Pré-visualização"
-                  className="h-full object-contain"
-                />
-              </div>
+            )}
+            {fieldErrors.portraitUrl && (
+              <p role="alert" className="text-xs text-error mt-1 break-words">
+                {fieldErrors.portraitUrl}
+              </p>
             )}
           </div>
 
@@ -1166,51 +1260,79 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
           </div>
 
           {/* Description */}
-          <div className="flex flex-col gap-1.5">
+          <div id="npc-field-description" className="flex flex-col gap-1.5">
             <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
               Descrição & História
             </label>
             <div className="w-full">
               <textarea
                 rows={3}
-                maxLength={300}
+                maxLength={TEXT_LIMITS.DESCRIPTION}
                 placeholder="Fale sobre a aparência física, comportamento ou história dele..."
                 value={npcDescription}
-                onChange={(e) => setNpcDescription(e.target.value)}
-                className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none"
+                onChange={(e) => {
+                  setNpcDescription(e.target.value);
+                  if (fieldErrors.description) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.description;
+                      return next;
+                    });
+                  }
+                }}
+                className={`w-full bg-surface-container border ${fieldErrors.description ? 'border-error' : 'border-outline-variant'} text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none`}
               />
-              {npcDescription.length >= 300 && (
+              {npcDescription.length >= TEXT_LIMITS.DESCRIPTION && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
+                  {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
                 </div>
+              )}
+              {fieldErrors.description && (
+                <p role="alert" className="text-xs text-error mt-1 break-words">
+                  {fieldErrors.description}
+                </p>
               )}
             </div>
           </div>
 
           {/* Secret Notes */}
-          <div className="flex flex-col gap-1.5">
+          <div id="npc-field-notes" className="flex flex-col gap-1.5">
             <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
               Segredos, Notas de Campanha & Ganchos
             </label>
             <div className="w-full">
               <textarea
                 rows={3}
-                maxLength={300}
+                maxLength={TEXT_LIMITS.DESCRIPTION}
                 placeholder="Anotações confidenciais, ganchos de aventura ou segredos deste NPC..."
                 value={npcNotes}
-                onChange={(e) => setNpcNotes(e.target.value)}
-                className={`${npcNotes.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none`}
+                onChange={(e) => {
+                  setNpcNotes(e.target.value);
+                  if (fieldErrors.notes) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.notes;
+                      return next;
+                    });
+                  }
+                }}
+                className={`w-full bg-surface-container border ${fieldErrors.notes ? 'border-error' : 'border-outline-variant'} ${npcNotes.length >= TEXT_LIMITS.DESCRIPTION ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none`}
               />
-              {npcNotes.length >= 300 && (
+              {npcNotes.length >= TEXT_LIMITS.DESCRIPTION && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
+                  {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
                 </div>
+              )}
+              {fieldErrors.notes && (
+                <p role="alert" className="text-xs text-error mt-1 break-words">
+                  {fieldErrors.notes}
+                </p>
               )}
             </div>
           </div>
 
           {/* Checkbox Status de combate & Botão Salvar como template */}
-          <div className="flex flex-col gap-2 pt-1">
+          <div id="npc-field-data" className="flex flex-col gap-2 pt-1">
             <div className="flex items-center justify-between gap-3">
               <label className="inline-flex items-center gap-2.5 cursor-pointer select-none w-fit">
                 <input
@@ -1595,6 +1717,11 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
                 )}
               </div>
             )}
+            {fieldErrors.data && (
+              <p role="alert" className="text-xs text-error mt-1 break-words">
+                {fieldErrors.data}
+              </p>
+            )}
           </div>
         </div>
       </Modal>
@@ -1652,6 +1779,9 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
           />
           <p className="text-caption text-on-surface-variant leading-relaxed">
             Os dados de combate atuais (atributos, PV, perícias, habilidades e equipamentos) serão armazenados como um modelo base reutilizável nesta campanha.
+          </p>
+          <p className="text-caption text-on-surface-variant leading-relaxed">
+            A imagem não é copiada para o template. Envie uma nova se quiser.
           </p>
         </div>
       </Modal>
