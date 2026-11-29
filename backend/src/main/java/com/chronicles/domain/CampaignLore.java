@@ -3,6 +3,7 @@ package com.chronicles.domain;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.DynamicUpdate;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
@@ -13,6 +14,7 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "campaign_lore")
+@DynamicUpdate
 @Getter
 @Setter
 @NoArgsConstructor
