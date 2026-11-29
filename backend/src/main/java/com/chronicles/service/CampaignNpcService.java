@@ -202,7 +202,7 @@ public class CampaignNpcService {
     public CampaignNpcDTO promoteToPersona(UUID campaignId, UUID npcId, User user) {
         Campaign campaign = validateCampaignAccess(campaignId, user, true);
 
-        CampaignNpc npc = campaignNpcRepository.findByIdAndCampaignId(npcId, campaignId)
+        CampaignNpc npc = campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "NPC não encontrado"));
 
         npc.setIsPersona(true);
@@ -265,7 +265,9 @@ public class CampaignNpcService {
     }
 
     private Campaign validateCampaignAccess(UUID campaignId, User user, boolean dmOnly) {
-        Campaign campaign = campaignRepository.findById(campaignId)
+        Campaign campaign = (dmOnly
+                ? campaignRepository.findByIdForUpdate(campaignId)
+                : campaignRepository.findById(campaignId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         boolean isDm = isDm(campaign, user);

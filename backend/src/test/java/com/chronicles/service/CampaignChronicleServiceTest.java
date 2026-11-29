@@ -140,7 +140,7 @@ class CampaignChronicleServiceTest {
     @Test
     @DisplayName("DM creates chronicle successfully")
     void testCreateChronicle_asDm_createsSuccessfully() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
         when(campaignChronicleRepository.existsByCampaignIdAndSessionNumber(campaignId, 1)).thenReturn(false);
 
         CampaignChronicleCreateDTO request = CampaignChronicleCreateDTO.builder()
@@ -168,7 +168,7 @@ class CampaignChronicleServiceTest {
     @Test
     @DisplayName("Creating chronicle with duplicate session number throws 409 Conflict")
     void testCreateChronicle_duplicateSessionNumber_throwsConflict() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
         when(campaignChronicleRepository.existsByCampaignIdAndSessionNumber(campaignId, 1)).thenReturn(true);
 
         CampaignChronicleCreateDTO request = CampaignChronicleCreateDTO.builder()
@@ -185,7 +185,7 @@ class CampaignChronicleServiceTest {
     @Test
     @DisplayName("Player cannot create chronicle")
     void testCreateChronicle_asPlayer_throwsForbidden() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
 
         CampaignChronicleCreateDTO request = CampaignChronicleCreateDTO.builder()
                 .sessionNumber(1)
@@ -201,7 +201,7 @@ class CampaignChronicleServiceTest {
     @Test
     @DisplayName("DM creates chronicle without sessionDate defaults to Clock bean date")
     void testCreateChronicle_withoutSessionDate_usesClock() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
         when(campaignChronicleRepository.existsByCampaignIdAndSessionNumber(campaignId, 1)).thenReturn(false);
 
         CampaignChronicleCreateDTO request = CampaignChronicleCreateDTO.builder()

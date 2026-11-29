@@ -143,7 +143,9 @@ public class CampaignChronicleService {
     }
 
     private Campaign validateCampaignAccess(UUID campaignId, User user, boolean dmOnly) {
-        Campaign campaign = campaignRepository.findById(campaignId)
+        Campaign campaign = (dmOnly
+                ? campaignRepository.findByIdForUpdate(campaignId)
+                : campaignRepository.findById(campaignId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         boolean isDm = campaign.getDm().getId().equals(user.getId()) || user.getRole() == Role.ROLE_ADMIN;

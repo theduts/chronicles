@@ -176,7 +176,7 @@ public class CampaignLoreService {
     public CampaignLoreDTO updateLoreVisibility(UUID campaignId, UUID loreId, Boolean isVisible, User user) {
         validateCampaignAccess(campaignId, user, true);
 
-        CampaignLore lore = campaignLoreRepository.findByIdAndCampaignId(loreId, campaignId)
+        CampaignLore lore = campaignLoreRepository.findByIdAndCampaignIdForUpdate(loreId, campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Artigo de Lore não encontrado"));
 
         lore.setIsVisible(isVisible != null ? isVisible : true);
@@ -223,7 +223,9 @@ public class CampaignLoreService {
     }
 
     private Campaign validateCampaignAccess(UUID campaignId, User user, boolean dmOnly) {
-        Campaign campaign = campaignRepository.findById(campaignId)
+        Campaign campaign = (dmOnly
+                ? campaignRepository.findByIdForUpdate(campaignId)
+                : campaignRepository.findById(campaignId))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         boolean isDm = campaign.getDm().getId().equals(user.getId()) || user.getRole() == Role.ROLE_ADMIN;

@@ -94,7 +94,7 @@ class CampaignNpcServiceTest {
     @Test
     @DisplayName("Mestre deve conseguir criar NPC com sucesso")
     void createNpc_asDm_success() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
         when(campaignNpcRepository.save(any(CampaignNpc.class))).thenAnswer(invocation -> {
             CampaignNpc npc = invocation.getArgument(0);
             npc.setId(UUID.randomUUID());
@@ -131,7 +131,7 @@ class CampaignNpcServiceTest {
     @Test
     @DisplayName("Jogador não pode criar NPC (deve lançar 403 Forbidden)")
     void createNpc_asPlayer_forbidden() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
 
         CampaignNpcCreateDTO request = CampaignNpcCreateDTO.builder()
                 .name("Tentativa de NPC")
@@ -221,7 +221,7 @@ class CampaignNpcServiceTest {
     @DisplayName("Promover NPC a Persona deve atualizar isPersona e criar registro na campaign_lore")
     void promoteToPersona_asDm_success() {
         UUID npcId = UUID.randomUUID();
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
 
         CampaignNpc npc = CampaignNpc.builder()
                 .id(npcId)
@@ -235,7 +235,7 @@ class CampaignNpcServiceTest {
                 .isPersona(false)
                 .build();
 
-        when(campaignNpcRepository.findByIdAndCampaignId(npcId, campaignId))
+        when(campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId))
                 .thenReturn(Optional.of(npc));
         when(campaignNpcRepository.save(any(CampaignNpc.class))).thenAnswer(i -> i.getArgument(0));
         when(campaignLoreRepository.findByCampaignId(campaignId)).thenReturn(Collections.emptyList());
@@ -265,7 +265,7 @@ class CampaignNpcServiceTest {
     @DisplayName("Deletar NPC deve remover entidade do repositório")
     void deleteNpc_asDm_success() {
         UUID npcId = UUID.randomUUID();
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
 
         CampaignNpc npc = CampaignNpc.builder()
                 .id(npcId)
@@ -296,7 +296,7 @@ class CampaignNpcServiceTest {
     @DisplayName("Deletar NPC deve apagar a persona sincronizada na campaign_lore")
     void deleteNpc_removesSyncedPersonaLore() {
         UUID npcId = UUID.randomUUID();
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
         CampaignNpc npc = CampaignNpc.builder().id(npcId).campaign(campaign).name("Valerius").isPersona(true).build();
         when(campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId)).thenReturn(Optional.of(npc));
 
@@ -314,7 +314,7 @@ class CampaignNpcServiceTest {
     @DisplayName("Despromover NPC (isPersona=false) deve apagar a persona da campaign_lore")
     void updateNpc_demote_removesPersonaLore() {
         UUID npcId = UUID.randomUUID();
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
         CampaignNpc npc = CampaignNpc.builder().id(npcId).campaign(campaign).name("Valerius").isPersona(true).build();
         when(campaignNpcRepository.findByIdAndCampaignIdForUpdate(npcId, campaignId)).thenReturn(Optional.of(npc));
         when(campaignNpcRepository.save(any(CampaignNpc.class))).thenAnswer(i -> i.getArgument(0));

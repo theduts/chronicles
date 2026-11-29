@@ -190,7 +190,7 @@ class CampaignLoreServiceTest {
     @Test
     @DisplayName("DM creates lore item successfully")
     void testCreateLore_asDm_createsSuccessfully() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
 
         CampaignLoreCreateDTO request = CampaignLoreCreateDTO.builder()
                 .category("geografia")
@@ -216,7 +216,7 @@ class CampaignLoreServiceTest {
     @Test
     @DisplayName("Player cannot create lore item")
     void testCreateLore_asPlayer_throwsForbidden() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
 
         CampaignLoreCreateDTO request = CampaignLoreCreateDTO.builder()
                 .category("geografia")
@@ -231,7 +231,7 @@ class CampaignLoreServiceTest {
     @Test
     @DisplayName("Player cannot add images to the gallery")
     void testCreateLore_gallery_asPlayer_throwsForbidden() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
 
         CampaignLoreCreateDTO request = CampaignLoreCreateDTO.builder()
                 .category("galeria")
@@ -248,7 +248,7 @@ class CampaignLoreServiceTest {
     @Test
     @DisplayName("DM can update lore visibility")
     void testUpdateLoreVisibility_asDm_togglesSuccessfully() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
 
         UUID loreId = UUID.randomUUID();
         CampaignLore lore = CampaignLore.builder()
@@ -260,7 +260,7 @@ class CampaignLoreServiceTest {
                 .data(Collections.emptyMap())
                 .build();
 
-        when(campaignLoreRepository.findByIdAndCampaignId(loreId, campaignId)).thenReturn(Optional.of(lore));
+        when(campaignLoreRepository.findByIdAndCampaignIdForUpdate(loreId, campaignId)).thenReturn(Optional.of(lore));
         when(campaignLoreRepository.save(any(CampaignLore.class))).thenAnswer(i -> i.getArgument(0));
 
         CampaignLoreDTO result = campaignLoreService.updateLoreVisibility(campaignId, loreId, true, dmUser);
