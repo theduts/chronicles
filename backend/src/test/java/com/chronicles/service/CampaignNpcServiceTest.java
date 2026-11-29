@@ -89,12 +89,14 @@ class CampaignNpcServiceTest {
                 .name("Crônicas de Trevas")
                 .dm(dmUser)
                 .build();
+
+        lenient().when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        lenient().when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
     }
 
     @Test
     @DisplayName("Mestre deve conseguir criar NPC com sucesso")
     void createNpc_asDm_success() {
-        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
         when(campaignNpcRepository.save(any(CampaignNpc.class))).thenAnswer(invocation -> {
             CampaignNpc npc = invocation.getArgument(0);
             npc.setId(UUID.randomUUID());
@@ -129,10 +131,8 @@ class CampaignNpcServiceTest {
     }
 
     @Test
-    @DisplayName("Jogador não pode criar NPC (deve lançar 403 Forbidden)")
+    @DisplayName("Jogador não pode criar NPC (deve lançar 403 Forbidden sem adquirir trava FOR UPDATE)")
     void createNpc_asPlayer_forbidden() {
-        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
-
         CampaignNpcCreateDTO request = CampaignNpcCreateDTO.builder()
                 .name("Tentativa de NPC")
                 .build();
@@ -142,6 +142,7 @@ class CampaignNpcServiceTest {
                 .hasMessageContaining("Apenas o Mestre pode realizar esta operação");
 
         verify(campaignNpcRepository, never()).save(any());
+        verify(campaignRepository, never()).findByIdForUpdate(any());
     }
 
     @Test

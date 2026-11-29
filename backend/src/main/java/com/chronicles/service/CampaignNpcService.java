@@ -265,15 +265,17 @@ public class CampaignNpcService {
     }
 
     private Campaign validateCampaignAccess(UUID campaignId, User user, boolean dmOnly) {
-        Campaign campaign = (dmOnly
-                ? campaignRepository.findByIdForUpdate(campaignId)
-                : campaignRepository.findById(campaignId))
+        Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         boolean isDm = isDm(campaign, user);
 
-        if (dmOnly && !isDm) {
-            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode realizar esta operação");
+        if (dmOnly) {
+            if (!isDm) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode realizar esta operação");
+            }
+            return campaignRepository.findByIdForUpdate(campaignId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
         }
 
         if (!isDm) {

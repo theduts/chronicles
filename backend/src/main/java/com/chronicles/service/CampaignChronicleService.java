@@ -143,9 +143,7 @@ public class CampaignChronicleService {
     }
 
     private Campaign validateCampaignAccess(UUID campaignId, User user, boolean dmOnly) {
-        Campaign campaign = (dmOnly
-                ? campaignRepository.findByIdForUpdate(campaignId)
-                : campaignRepository.findById(campaignId))
+        Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         boolean isDm = campaign.getDm().getId().equals(user.getId()) || user.getRole() == Role.ROLE_ADMIN;
@@ -154,7 +152,8 @@ public class CampaignChronicleService {
             if (!isDm) {
                 throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre pode realizar esta operação");
             }
-            return campaign;
+            return campaignRepository.findByIdForUpdate(campaignId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
         }
 
         boolean isPlayer = campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId());

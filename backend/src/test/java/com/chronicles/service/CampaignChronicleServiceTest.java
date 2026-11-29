@@ -101,12 +101,14 @@ class CampaignChronicleServiceTest {
                 .name("Tormenta 20")
                 .dm(dmUser)
                 .build();
+
+        lenient().when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        lenient().when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
     }
 
     @Test
     @DisplayName("Lists chronicles ordered by session number ascending")
     void testGetChroniclesByCampaign_returnsOrderedChronicles() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
         when(campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, playerUser.getId())).thenReturn(true);
 
         CampaignChronicle c1 = CampaignChronicle.builder()
@@ -185,8 +187,6 @@ class CampaignChronicleServiceTest {
     @Test
     @DisplayName("Player cannot create chronicle")
     void testCreateChronicle_asPlayer_throwsForbidden() {
-        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
-
         CampaignChronicleCreateDTO request = CampaignChronicleCreateDTO.builder()
                 .sessionNumber(1)
                 .title("Sessão do Jogador")
@@ -196,6 +196,8 @@ class CampaignChronicleServiceTest {
         assertThatThrownBy(() -> campaignChronicleService.createChronicle(campaignId, request, playerUser))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("403 FORBIDDEN");
+
+        verify(campaignRepository, never()).findByIdForUpdate(any());
     }
 
     @Test

@@ -91,12 +91,14 @@ class CampaignLoreServiceTest {
                 .name("Tormenta 20")
                 .dm(dmUser)
                 .build();
+
+        lenient().when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
+        lenient().when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
     }
 
     @Test
     @DisplayName("DM can see all lore items including hidden ones")
     void testGetLoreByCampaign_asDm_returnsAllLore() {
-        when(campaignRepository.findById(campaignId)).thenReturn(Optional.of(campaign));
 
         CampaignLore visibleLore = CampaignLore.builder()
                 .id(UUID.randomUUID())
@@ -216,8 +218,6 @@ class CampaignLoreServiceTest {
     @Test
     @DisplayName("Player cannot create lore item")
     void testCreateLore_asPlayer_throwsForbidden() {
-        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
-
         CampaignLoreCreateDTO request = CampaignLoreCreateDTO.builder()
                 .category("geografia")
                 .title("Valkaria Capital")
@@ -226,13 +226,13 @@ class CampaignLoreServiceTest {
         assertThatThrownBy(() -> campaignLoreService.createLore(campaignId, request, playerUser))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("403 FORBIDDEN");
+
+        verify(campaignRepository, never()).findByIdForUpdate(any());
     }
 
     @Test
     @DisplayName("Player cannot add images to the gallery")
     void testCreateLore_gallery_asPlayer_throwsForbidden() {
-        when(campaignRepository.findByIdForUpdate(campaignId)).thenReturn(Optional.of(campaign));
-
         CampaignLoreCreateDTO request = CampaignLoreCreateDTO.builder()
                 .category("galeria")
                 .title("Foto")
@@ -243,6 +243,7 @@ class CampaignLoreServiceTest {
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("403 FORBIDDEN");
         verify(campaignLoreRepository, never()).save(any());
+        verify(campaignRepository, never()).findByIdForUpdate(any());
     }
 
     @Test
