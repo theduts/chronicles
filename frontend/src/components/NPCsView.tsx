@@ -881,10 +881,11 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
       setFieldErrors({});
     } catch (err: any) {
       console.error('Erro ao salvar NPC:', err);
-      if (!editingNpc && isDefinitiveReject(err)) {
-        discardPendingImage();
-      }
       const data = err?.response?.data;
+      if (!editingNpc && isDefinitiveReject(err) && data?.errors?.portraitUrl) {
+        discardPendingImage();
+        setNpcImage({ key: null, url: null });
+      }
       if (data?.errors && typeof data.errors === 'object') {
         const errors = data.errors as Record<string, string>;
         setFieldErrors(errors);

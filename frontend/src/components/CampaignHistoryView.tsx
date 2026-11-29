@@ -915,10 +915,11 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         setEditPersonaFieldErrors({});
       } catch (err: any) {
         console.error('Erro ao salvar persona:', err);
-        if (!isExisting && !isLinked && isDefinitiveReject(err)) {
-          discardPendingPersonaImage();
-        }
         const data = err?.response?.data;
+        if (!isExisting && !isLinked && isDefinitiveReject(err) && data?.errors?.imageUrl) {
+          discardPendingPersonaImage();
+          setEditPersonaImageState({ key: null, url: null });
+        }
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditPersonaFieldErrors(errors);
@@ -1050,10 +1051,11 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         setEditMapFieldErrors({});
       } catch (err: any) {
         console.error('Erro ao salvar mapa:', err);
-        if (!isExisting && isDefinitiveReject(err)) {
-          discardPendingMapImage();
-        }
         const data = err?.response?.data;
+        if (!isExisting && isDefinitiveReject(err) && data?.errors?.imageUrl) {
+          discardPendingMapImage();
+          setEditMapImageState({ key: null, url: null });
+        }
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditMapFieldErrors(errors);
@@ -1197,10 +1199,11 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         setEditGeoFieldErrors({});
       } catch (err: any) {
         console.error('Erro ao salvar local:', err);
-        if (!isExisting && isDefinitiveReject(err)) {
-          discardPendingGeoImage();
-        }
         const data = err?.response?.data;
+        if (!isExisting && isDefinitiveReject(err) && data?.errors?.imageUrl) {
+          discardPendingGeoImage();
+          setEditGeoImageState({ key: null, url: null });
+        }
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditGeoFieldErrors(errors);
@@ -1312,10 +1315,11 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         setEditFactionFieldErrors({});
       } catch (err: any) {
         console.error('Erro ao salvar facção:', err);
-        if (!isExisting && isDefinitiveReject(err)) {
-          discardPendingFactionImage();
-        }
         const data = err?.response?.data;
+        if (!isExisting && isDefinitiveReject(err) && data?.errors?.imageUrl) {
+          discardPendingFactionImage();
+          setEditFactionImageState({ key: null, url: null });
+        }
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditFactionFieldErrors(errors);
@@ -1444,10 +1448,11 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         setEditGodFieldErrors({});
       } catch (err: any) {
         console.error('Erro ao salvar deidade:', err);
-        if (!isExisting && isDefinitiveReject(err)) {
-          discardPendingGodImage();
-        }
         const data = err?.response?.data;
+        if (!isExisting && isDefinitiveReject(err) && data?.errors?.imageUrl) {
+          discardPendingGodImage();
+          setEditGodImageState({ key: null, url: null });
+        }
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditGodFieldErrors(errors);
@@ -1594,10 +1599,11 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       toast.success('Imagem adicionada à galeria!');
     } catch (err: any) {
       console.error('Erro ao adicionar foto:', err);
-      if (isDefinitiveReject(err)) {
-        discardPendingPhotoImage();
-      }
       const data = err?.response?.data;
+      if (isDefinitiveReject(err) && data?.errors?.imageUrl) {
+        discardPendingPhotoImage();
+        setPhotoImageState({ key: null, url: null });
+      }
       if (data?.errors && typeof data.errors === 'object') {
         const errors = data.errors as Record<string, string>;
         setPhotoFieldErrors(errors);

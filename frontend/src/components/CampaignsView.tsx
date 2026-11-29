@@ -525,7 +525,10 @@ export default function CampaignsView({
               showManagementErrorToast(error);
             }
             if (isDefinitiveReject(error)) {
-              discardPendingEditImage();
+              if (data?.errors?.ilustracao || data?.errors?.illustrationKey) {
+                discardPendingEditImage();
+                setEditCampImage({ key: editOriginalImageKey, url: null });
+              }
             } else {
               queryClient.invalidateQueries({ queryKey: ['campaigns'] });
             }

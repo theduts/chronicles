@@ -366,10 +366,11 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
       setCreateFieldErrors({});
     } catch (err: any) {
       console.error('Erro ao criar crônica:', err);
-      if (isDefinitiveReject(err)) {
-        discardPendingCreateImage();
-      }
       const data = err?.response?.data;
+      if (isDefinitiveReject(err) && data?.errors?.illustrationUrl) {
+        discardPendingCreateImage();
+        setCreateChronicleImage({ key: null, url: null });
+      }
       if (data?.errors && typeof data.errors === 'object') {
         const errors = data.errors as Record<string, string>;
         setCreateFieldErrors(errors);
