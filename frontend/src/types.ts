@@ -248,7 +248,8 @@ export interface Campaign {
   subtitulo?: string;
   universo?: 'Medieval' | 'Cyberpunk' | 'Cthullu' | 'Outro';
   lore?: string;
-  ilustracao?: string; // image link or base64
+  ilustracao?: string; // URL pública montada pelo servidor
+  illustrationKey?: string;
   illustrationUrl?: string;
   ilustration_url?: string;
   inviteCode?: string;

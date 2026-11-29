@@ -1,15 +1,12 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import PageHeader from './common/PageHeader';
 import { motion, AnimatePresence } from 'motion/react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
-import { deleteImage, isDefinitiveReject, keyFromUrl, releaseImage, releaseImageIfUnshared, uploadImage } from '../services/api/upload';
-import { useLoreQuery } from '../hooks/useLoreMutations';
-import { useChroniclesQuery } from '../hooks/useChroniclesMutations';
-import { useCampaignNpcs } from '../hooks/useNpcMutations';
+import { deleteImage, isDefinitiveReject, uploadImage, importImageFromUrl } from '../services/api/upload';
 import { getRetryAfterSeconds, showApiErrorToast, showRateLimitToast } from '../hooks/useApiErrorToast';
-import { Map, Plus, Trash2, X, Link, Image as ImageIcon, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw, Mail, UserMinus, Loader2 } from 'lucide-react';
+import { Map, Plus, Trash2, X, Save, Sparkles, BookOpen, AlertTriangle, UserPlus, Copy, Check, Users, LogOut, RefreshCw, Mail, UserMinus, Loader2 } from 'lucide-react';
 import { Campaign } from '../types';
 import { useAppStore } from '../store/useAppStore';
 import {
@@ -29,6 +26,10 @@ import ConfirmDeleteModal from './ConfirmDeleteModal';
 import Toggle from './Toggle';
 import { ActionButton, SaveButton, AddButton, DeleteButton } from './ActionButtons';
 import ImageWithFallback from './ImageWithFallback';
+import ImageField, { DeferredImageSelection } from './ImageField';
+import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
+import { uploadKeyToDiscard, imageErrorMessage } from '../utils/imageField';
+import { isAdminUser } from '../utils/roles';
 
 interface CampaignsViewProps {
   campaigns: Campaign[];
@@ -82,7 +83,9 @@ export default function CampaignsView({
   const [selectedCampaign, setSelectedCampaign] = useState<Campaign | null>(null);
   const [campaignToDelete, setCampaignToDelete] = useState<Campaign | null>(null);
   const [campaignToLeave, setCampaignToLeave] = useState<Campaign | null>(null);
-  const currentUserId = useAppStore((s) => s.user?.id);
+  const currentUser = useAppStore((s) => s.user);
+  const currentUserId = currentUser?.id;
+  const isAdmin = isAdminUser(currentUser);
 
   // DM Invite Modal states
   // Guardamos só o id: a modal lê a campanha da lista `campaigns`, nunca de uma cópia congelada.
@@ -113,86 +116,48 @@ export default function CampaignsView({
   const [newCampSubtitle, setNewCampSubtitle] = useState('');
   const [newCampUniverse, setNewCampUniverse] = useState<'Medieval' | 'Cyberpunk' | 'Cthullu' | 'Outro'>('Medieval');
   const [newCampLore, setNewCampLore] = useState('');
-  const [newCampIlustracaoType, setNewCampIlustracaoType] = useState<'link' | 'upload'>('link');
-  const [newCampIlustracaoLink, setNewCampIlustracaoLink] = useState('');
-  const [newCampIlustracaoFile, setNewCampIlustracaoFile] = useState<File | null>(null);
-  const [newCampIlustracaoPreview, setNewCampIlustracaoPreview] = useState('');
+  const [newCampDeferredImage, setNewCampDeferredImage] = useState<DeferredImageSelection | null>(null);
   const [isUploadingIllustration, setIsUploadingIllustration] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Limpa o object URL do preview quando ele muda ou no desmonte
-  useEffect(() => {
-    return () => {
-      if (newCampIlustracaoPreview) {
-        URL.revokeObjectURL(newCampIlustracaoPreview);
-      }
-    };
-  }, [newCampIlustracaoPreview]);
+  const [createFieldErrors, setCreateFieldErrors] = useState<Record<string, string>>({});
 
   // Form states for editing
   const [editCampName, setEditCampName] = useState('');
   const [editCampSubtitle, setEditCampSubtitle] = useState('');
   const [editCampUniverse, setEditCampUniverse] = useState<'Medieval' | 'Cyberpunk' | 'Cthullu' | 'Outro'>('Medieval');
   const [editCampLore, setEditCampLore] = useState('');
-  const [editCampIlustracaoType, setEditCampIlustracaoType] = useState<'link' | 'upload'>('link');
-  const [editCampIlustracaoLink, setEditCampIlustracaoLink] = useState('');
-  const [editCampIlustracaoBase64, setEditCampIlustracaoBase64] = useState('');
-  const [editCampIlustracaoFile, setEditCampIlustracaoFile] = useState<File | null>(null);
-  const [uploadedIlustracaoUrl, setUploadedIlustracaoUrl] = useState<string | null>(null);
-  const editFileInputRef = useRef<HTMLInputElement>(null);
-  // Limpa o object URL da edição quando ele muda ou no desmonte (WR-02)
-  useEffect(() => {
-    return () => {
-      if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
-        URL.revokeObjectURL(editCampIlustracaoBase64);
-      }
-    };
-  }, [editCampIlustracaoBase64]);
+  const [editCampImage, setEditCampImage] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [editOriginalImageKey, setEditOriginalImageKey] = useState<string | null>(null);
+  const [editImageBusy, setEditImageBusy] = useState(false);
+  const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
+
+  const discardPendingEditImage = () => {
+    const discard = uploadKeyToDiscard(editOriginalImageKey, editCampImage.key);
+    if (discard) {
+      deleteImage(discard).catch(() => undefined);
+    }
+  };
 
   const handleCloseEdit = () => {
-    if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
-      URL.revokeObjectURL(editCampIlustracaoBase64);
-    }
-    setEditCampIlustracaoFile(null);
-    setEditCampIlustracaoBase64('');
-    setUploadedIlustracaoUrl(null);
-    if (editFileInputRef.current) {
-      editFileInputRef.current.value = '';
-    }
+    if (editImageBusy || isSavingCampaign) return;
+    discardPendingEditImage();
+    setEditCampImage({ key: null, url: null });
+    setEditOriginalImageKey(null);
+    setEditFieldErrors({});
     setSelectedCampaign(null);
   };
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>, isEdit: boolean) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      if (isEdit && isSavingCampaign) {
-        e.target.value = '';
-        return;
-      }
-      if (isEdit) {
-        if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
-          URL.revokeObjectURL(editCampIlustracaoBase64);
-        }
-        setEditCampIlustracaoFile(file);
-        setUploadedIlustracaoUrl(null);
-        setEditCampIlustracaoBase64(URL.createObjectURL(file));
-      } else {
-        if (newCampIlustracaoPreview) {
-          URL.revokeObjectURL(newCampIlustracaoPreview);
-        }
-        setNewCampIlustracaoFile(file);
-        setNewCampIlustracaoPreview(URL.createObjectURL(file));
-      }
-    }
+  const handleCloseCreateModal = () => {
+    if (isUploadingIllustration || createCampaignMutation.isPending) return;
+    setNewCampName('');
+    setNewCampSubtitle('');
+    setNewCampUniverse('Medieval');
+    setNewCampLore('');
+    setNewCampDeferredImage(null);
+    setCreateFieldErrors({});
+    setShowCreateModal(false);
   };
 
   const queryClient = useQueryClient();
-
-  // Imagens dos outros itens da campanha em edição, para não liberar uma ilustração que outro item reutiliza (WR-04).
-  const editingServerCampaignId = selectedCampaign && !selectedCampaign.id.startsWith('camp_') ? selectedCampaign.id : undefined;
-  const { data: editingLore = [], isSuccess: isEditingLoreLoaded } = useLoreQuery(editingServerCampaignId);
-  const { data: editingChronicles = [], isSuccess: isEditingChroniclesLoaded } = useChroniclesQuery(editingServerCampaignId);
-  const { data: editingNpcs = [], isSuccess: isEditingNpcsLoaded } = useCampaignNpcs(editingServerCampaignId, { personaOnly: true });
 
   const createCampaignMutation = useMutation({
     mutationFn: async (payload: {
@@ -200,7 +165,6 @@ export default function CampaignsView({
       subtitulo?: string;
       universo?: string;
       lore?: string;
-      ilustracao?: string;
     }) => {
       const response = await api.post<Campaign>('/campaigns', payload);
       return response.data;
@@ -211,7 +175,6 @@ export default function CampaignsView({
         setActiveCampaignId(data.id);
       }
     },
-    onError: showApiErrorToast,
   });
 
   const updateCampaignMutation = useMutation({
@@ -407,16 +370,13 @@ export default function CampaignsView({
     // Duplo clique ou Enter + clique: o modal fica aberto durante a requisição, então a segunda chamada é ignorada.
     if (createCampaignMutation.isPending || isUploadingIllustration || !newCampName.trim()) return;
 
-    const ilustracao = newCampIlustracaoType === 'upload' 
-      ? undefined 
-      : (newCampIlustracaoLink.trim() || undefined);
+    setCreateFieldErrors({});
 
     const payload = {
       name: newCampName.trim(),
       subtitulo: newCampSubtitle.trim(),
       universo: newCampUniverse,
       lore: newCampLore.trim(),
-      ilustracao,
     };
 
     createCampaignMutation.mutate(payload, {
@@ -426,132 +386,90 @@ export default function CampaignsView({
           setActiveCampaignId(createdCamp.id);
         }
 
-        if (newCampIlustracaoType === 'upload' && newCampIlustracaoFile && createdCamp?.id) {
+        if (newCampDeferredImage && createdCamp?.id) {
           setIsUploadingIllustration(true);
-          let uploadSucceeded = false;
           let uploadedKey: string | undefined;
           try {
-            const uploadRes = await uploadImage(newCampIlustracaoFile, createdCamp.id);
-            if (uploadRes?.url) {
-              uploadSucceeded = true;
-              uploadedKey = uploadRes.key;
-              const updatePayload = {
-                name: createdCamp.name || newCampName.trim(),
-                subtitulo: createdCamp.subtitulo || newCampSubtitle.trim(),
-                universo: createdCamp.universo || newCampUniverse,
-                lore: createdCamp.lore || newCampLore.trim(),
-                ilustracao: uploadRes.url,
-              };
-              const updateResponse = await api.put<Campaign>(`/campaigns/${createdCamp.id}`, updatePayload);
-              const updatedCamp = updateResponse.data;
-              queryClient.invalidateQueries({ queryKey: ['campaigns'] });
-              setCampaigns(prev => prev.map(c => c.id === updatedCamp.id ? updatedCamp : c));
-            } else {
-              if (uploadRes?.key) {
-                deleteImage(uploadRes.key).catch(() => undefined);
-              }
-              toast.error('Campanha criada, mas o servidor não retornou a URL da ilustração.');
-            }
-          } catch (error: unknown) {
-            const errObj = error as { response?: { data?: { detail?: unknown } }; message?: string } | undefined;
-            const detail = errObj?.response?.data?.detail;
-            const serverMsg = (typeof detail === 'string' && detail) || errObj?.message || 'Falha na operação';
-            // Só apaga quando o servidor recusou de fato; em timeout/queda o PUT pode ter sido aplicado e a campanha já aponta para a imagem.
-            const rejected = isDefinitiveReject(error);
-            if (uploadedKey && rejected) {
-              // A imagem ficou sem vínculo e ocuparia a cota para sempre; devolve o espaço.
+            const uploadRes = newCampDeferredImage.kind === 'file'
+              ? await uploadImage(newCampDeferredImage.file, createdCamp.id)
+              : await importImageFromUrl(newCampDeferredImage.url, createdCamp.id);
+
+            uploadedKey = uploadRes.key;
+
+            const updatePayload = {
+              name: createdCamp.name || newCampName.trim(),
+              subtitulo: createdCamp.subtitulo || newCampSubtitle.trim(),
+              universo: createdCamp.universo || newCampUniverse,
+              lore: createdCamp.lore || newCampLore.trim(),
+              ilustracao: uploadRes.key,
+            };
+            const updateResponse = await api.put<Campaign>(`/campaigns/${createdCamp.id}`, updatePayload);
+            const updatedCamp = updateResponse.data;
+            queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+            setCampaigns(prev => prev.map(c => c.id === updatedCamp.id ? updatedCamp : c));
+          } catch (error: any) {
+            const motivo = imageErrorMessage(error?.response?.data);
+            toast.error(`Campanha criada, mas a imagem não foi enviada: ${motivo}. Você pode tentar de novo ao editar a campanha.`);
+            if (uploadedKey && isDefinitiveReject(error)) {
               deleteImage(uploadedKey).catch(() => undefined);
-            }
-            if (uploadSucceeded && rejected) {
-              toast.error(`Campanha criada, mas não foi possível vincular a ilustração: ${serverMsg}`);
-            } else if (uploadSucceeded) {
-              toast.error('Campanha criada, mas não foi possível confirmar o vínculo da ilustração. Verifique e tente novamente.');
-            } else {
-              toast.error(`Campanha criada, mas a ilustração não pôde ser enviada: ${serverMsg}`);
             }
           } finally {
             setIsUploadingIllustration(false);
           }
         }
 
-        // Reset fields (só no sucesso, para não perder o que foi digitado se o servidor recusar)
-        if (newCampIlustracaoPreview) {
-          URL.revokeObjectURL(newCampIlustracaoPreview);
-        }
+        // Reset fields
         setNewCampName('');
         setNewCampSubtitle('');
         setNewCampUniverse('Medieval');
         setNewCampLore('');
-        setNewCampIlustracaoLink('');
-        setNewCampIlustracaoFile(null);
-        setNewCampIlustracaoPreview('');
-        if (fileInputRef.current) {
-          fileInputRef.current.value = '';
-        }
+        setNewCampDeferredImage(null);
+        setCreateFieldErrors({});
         setShowCreateModal(false);
-      }
+      },
+      onError: (error: any) => {
+        const data = error?.response?.data;
+        if (data?.errors && typeof data.errors === 'object') {
+          const errors = data.errors as Record<string, string>;
+          setCreateFieldErrors(errors);
+          const renderedFields = ['name', 'subtitulo', 'universo', 'lore', 'ilustracao'];
+          for (const field of renderedFields) {
+            if (errors[field]) {
+              const el = document.getElementById(`create-camp-${field}`);
+              el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              el?.focus();
+              break;
+            }
+          }
+        } else {
+          showApiErrorToast(error);
+        }
+      },
     });
   };
 
   const handleOpenEdit = (camp: Campaign) => {
-    if (editCampIlustracaoBase64 && editCampIlustracaoBase64.startsWith('blob:')) {
-      URL.revokeObjectURL(editCampIlustracaoBase64);
-    }
+    discardPendingEditImage();
     setSelectedCampaign(camp);
     setEditCampName(camp.name);
     setEditCampSubtitle(camp.subtitulo || '');
     setEditCampUniverse(camp.universo || 'Medieval');
     setEditCampLore(camp.lore || '');
-    setEditCampIlustracaoFile(null);
-    setUploadedIlustracaoUrl(null);
-    if (camp.ilustracao) {
-      if (camp.ilustracao.startsWith('http') || camp.ilustracao.startsWith('/')) {
-        setEditCampIlustracaoType('link');
-        setEditCampIlustracaoLink(camp.ilustracao);
-        setEditCampIlustracaoBase64('');
-      } else {
-        setEditCampIlustracaoType('upload');
-        setEditCampIlustracaoLink('');
-        setEditCampIlustracaoBase64(camp.ilustracao);
-      }
-    } else {
-      setEditCampIlustracaoType('link');
-      setEditCampIlustracaoLink('');
-      setEditCampIlustracaoBase64('');
-    }
+    const initialKey = camp.illustrationKey ?? null;
+    const initialUrl = camp.ilustracao || camp.illustrationUrl || camp.ilustration_url || null;
+    setEditCampImage({ key: initialKey, url: initialUrl });
+    setEditOriginalImageKey(initialKey);
+    setEditFieldErrors({});
   };
 
   const handleSaveCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (updateCampaignMutation.isPending || isUploadingIllustration || !selectedCampaign || !editCampName.trim()) return;
+    if (editImageBusy || isSavingCampaign || !selectedCampaign || !editCampName.trim()) return;
 
-    let ilustracao = selectedCampaign.ilustracao;
-    let freshUploadKey: string | null = null;
+    setEditFieldErrors({});
 
-    if (editCampIlustracaoType === 'link') {
-      ilustracao = editCampIlustracaoLink.trim();
-    } else if (uploadedIlustracaoUrl) {
-      ilustracao = uploadedIlustracaoUrl;
-    } else if (editCampIlustracaoFile) {
-      if (selectedCampaign.id.startsWith('camp_')) {
-        toast.error('Campanhas locais ainda não sincronizadas não suportam upload de imagens para o servidor. Use um link público.');
-        return;
-      }
-      try {
-        setIsUploadingIllustration(true);
-        const res = await uploadImage(editCampIlustracaoFile, selectedCampaign.id);
-        ilustracao = res.url;
-        freshUploadKey = res.key || keyFromUrl(res.url);
-        setUploadedIlustracaoUrl(res.url);
-      } catch (err) {
-        showApiErrorToast(err);
-        return;
-      } finally {
-        setIsUploadingIllustration(false);
-      }
-    } else if (editCampIlustracaoBase64 && !editCampIlustracaoBase64.startsWith('blob:')) {
-      ilustracao = editCampIlustracaoBase64;
-    }
+    const campaignId = selectedCampaign.id;
+    const ilustracao = editCampImage.key !== undefined ? editCampImage.key : (selectedCampaign.illustrationKey ?? null);
 
     const payload = {
       name: editCampName.trim(),
@@ -561,32 +479,22 @@ export default function CampaignsView({
       ilustracao,
     };
 
-    const campaignId = selectedCampaign.id;
-    const previousKey = keyFromUrl(selectedCampaign.ilustracao);
-    const previousUrl = selectedCampaign.ilustracao;
-    // null = alguma fonte não carregou: a ilustração anterior não é liberada (prefere vazar cota a apagar imagem em uso).
-    const otherUrls: (string | null | undefined)[] | null = editingServerCampaignId && isEditingLoreLoaded && isEditingChroniclesLoaded && isEditingNpcsLoaded
-      ? [
-          ...campaigns.filter((c) => c.id !== campaignId).map((c) => c.ilustracao),
-          ...editingLore.map((l) => l.imageUrl),
-          ...editingChronicles.map((c) => c.illustrationUrl),
-          ...editingNpcs.flatMap((n) => [n.portraitUrl, n.image]),
-        ]
-      : null;
-    const applyLocalUpdate = () => {
+    const applyLocalUpdate = (updatedCamp?: Campaign) => {
       setCampaigns(prev => prev.map(c => {
         if (c.id === campaignId) {
-          return {
+          return updatedCamp ?? {
             ...c,
             name: editCampName.trim(),
             subtitulo: editCampSubtitle.trim(),
             universo: editCampUniverse,
             lore: editCampLore.trim(),
-            ilustracao
+            ilustracao: editCampImage.url ?? undefined,
+            illustrationKey: editCampImage.key ?? undefined,
           };
         }
         return c;
       }));
+      setEditOriginalImageKey(editCampImage.key);
       handleCloseEdit();
     };
 
@@ -595,23 +503,31 @@ export default function CampaignsView({
       updateCampaignMutation.mutate(
         { id: campaignId, payload },
         {
-          onSuccess: () => {
-            applyLocalUpdate();
-            // Só agora o servidor confirmou o novo vínculo; a imagem antiga pode sair.
-            const savedKey = keyFromUrl(ilustracao);
-            if (previousKey && previousKey !== savedKey) releaseImageIfUnshared(previousUrl, otherUrls);
+          onSuccess: (savedCamp) => {
+            applyLocalUpdate(savedCamp);
+            toast.success('Campanha salva com sucesso');
           },
-          onError: (error) => {
-            showManagementErrorToast(error);
-            // Falha ambígua: o PUT pode ter sido aplicado; recarrega para a lista não mostrar a capa antiga.
-            if (!isDefinitiveReject(error)) queryClient.invalidateQueries({ queryKey: ['campaigns'] });
-            // Falha ambígua (timeout/5xx/queda): o PUT pode ter sido aplicado e a campanha já apontar para a imagem enviada.
-            // Mantém o cache da URL para tentar de novo e nunca a libera (prefere vazar cota a apagar imagem em uso).
-            // Só uma rejeição definitiva do PUT logo após o upload deste mesmo save prova que a imagem nunca foi vinculada;
-            // num retry (freshUploadKey nulo) um 4xx não diz nada sobre a tentativa anterior.
-            if (freshUploadKey && isDefinitiveReject(error)) {
-              setUploadedIlustracaoUrl(null);
-              releaseImage(freshUploadKey);
+          onError: (error: any) => {
+            const data = error?.response?.data;
+            if (data?.errors && typeof data.errors === 'object') {
+              const errors = data.errors as Record<string, string>;
+              setEditFieldErrors(errors);
+              const renderedFields = ['name', 'subtitulo', 'universo', 'lore', 'ilustracao'];
+              for (const field of renderedFields) {
+                if (errors[field]) {
+                  const el = document.getElementById(`edit-camp-${field}`);
+                  el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                  el?.focus();
+                  break;
+                }
+              }
+            } else {
+              showManagementErrorToast(error);
+            }
+            if (isDefinitiveReject(error)) {
+              discardPendingEditImage();
+            } else {
+              queryClient.invalidateQueries({ queryKey: ['campaigns'] });
             }
           },
         },
@@ -828,7 +744,7 @@ export default function CampaignsView({
       {/* MODAL: Nova Campanha */}
       <Modal
         isOpen={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
+        onClose={handleCloseCreateModal}
         title="Criar Nova Campanha"
         icon={<Map className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
@@ -838,7 +754,7 @@ export default function CampaignsView({
             <SaveButton
               type="submit"
               disabled={createCampaignMutation.isPending || isUploadingIllustration}
-              label={isUploadingIllustration ? "Enviando Imagem..." : "Criar Campanha"}
+              label={isUploadingIllustration ? "Enviando Imagem..." : (createCampaignMutation.isPending ? "Criando..." : "Criar Campanha")}
               variant="primary-ghost"
             />
           </div>
@@ -851,18 +767,33 @@ export default function CampaignsView({
             </label>
             <div className="w-full">
               <input
+                id="create-camp-name"
                 type="text"
                 required
-                maxLength={50}
+                maxLength={TEXT_LIMITS.SHORT}
                 value={newCampName}
-                onChange={(e) => setNewCampName(e.target.value)}
+                onChange={(e) => {
+                  setNewCampName(e.target.value);
+                  if (createFieldErrors.name) {
+                    setCreateFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.name;
+                      return next;
+                    });
+                  }
+                }}
                 placeholder="Ex: Tormenta de Cinzas"
-                className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${newCampName.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
+                className={`w-full bg-surface-container border ${createFieldErrors.name ? 'border-error' : 'border-outline-variant'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${newCampName.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
               />
-              {newCampName.length >= 50 && (
+              {newCampName.length >= TEXT_LIMITS.SHORT && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {limitReachedLabel(TEXT_LIMITS.SHORT)}
                 </div>
+              )}
+              {createFieldErrors.name && (
+                <p role="alert" className="text-micro text-error font-sans font-bold mt-1">
+                  {createFieldErrors.name}
+                </p>
               )}
             </div>
           </div>
@@ -873,22 +804,37 @@ export default function CampaignsView({
             </label>
             <div className="w-full">
               <input
+                id="create-camp-subtitulo"
                 type="text"
-                maxLength={50}
+                maxLength={TEXT_LIMITS.SHORT}
                 value={newCampSubtitle}
-                onChange={(e) => setNewCampSubtitle(e.target.value)}
+                onChange={(e) => {
+                  setNewCampSubtitle(e.target.value);
+                  if (createFieldErrors.subtitulo) {
+                    setCreateFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.subtitulo;
+                      return next;
+                    });
+                  }
+                }}
                 placeholder="Ex: A Última Aliança Rúnica"
-                className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${newCampSubtitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
+                className={`w-full bg-surface-container border ${createFieldErrors.subtitulo ? 'border-error' : 'border-outline-variant'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${newCampSubtitle.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
               />
-              {newCampSubtitle.length >= 50 && (
+              {newCampSubtitle.length >= TEXT_LIMITS.SHORT && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {limitReachedLabel(TEXT_LIMITS.SHORT)}
                 </div>
+              )}
+              {createFieldErrors.subtitulo && (
+                <p role="alert" className="text-micro text-error font-sans font-bold mt-1">
+                  {createFieldErrors.subtitulo}
+                </p>
               )}
             </div>
           </div>
 
-          <div>
+          <div id="create-camp-universo">
             <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
               Universo
             </label>
@@ -903,76 +849,29 @@ export default function CampaignsView({
                 { value: "Outro", label: "Outro" },
               ]}
             />
+            {createFieldErrors.universo && (
+              <p role="alert" className="text-micro text-error font-sans font-bold mt-1">
+                {createFieldErrors.universo}
+              </p>
+            )}
           </div>
 
-          <div>
-            <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
-              Ilustração (Imagem de Capa)
-            </label>
-            <div className="flex gap-4 mb-3">
-              <button
-                type="button"
-                onClick={() => setNewCampIlustracaoType('link')}
-                className={`flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${newCampIlustracaoType === 'link' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
-              >
-                <Link className="w-3 h-3" />
-                Link da Imagem
-              </button>
-              <button
-                type="button"
-                onClick={() => setNewCampIlustracaoType('upload')}
-                className={`flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${newCampIlustracaoType === 'upload' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
-              >
-                <ImageIcon className="w-3 h-3" />
-                Fazer Upload
-              </button>
-            </div>
-
-            {newCampIlustracaoType === 'link' ? (
-              <div className="w-full">
-              <input
-                  type="url"
-                  maxLength={500}
-                  value={newCampIlustracaoLink}
-                  onChange={(e) => setNewCampIlustracaoLink(e.target.value)}
-                  placeholder="Ex: https://imagens.com/minha-arte.jpg"
-                  className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${newCampIlustracaoLink.length >= 500 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
-                />
-              {newCampIlustracaoLink.length >= 500 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (500)
-                </div>
-              )}
-            </div>
-            ) : (
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-4 py-2 bg-surface-container-high border border-outline-variant/60 text-xs font-sans font-bold uppercase tracking-widest hover:bg-surface-container-high text-on-surface cursor-pointer"
-                >
-                  Selecionar Arquivo
-                </button>
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  accept="image/*"
-                  onChange={(e) => handleFileChange(e, false)}
-                  className="hidden"
-                />
-                {newCampIlustracaoPreview ? (
-                  <div className="flex items-center gap-2">
-                    <ImageWithFallback
-                      src={newCampIlustracaoPreview}
-                      alt="Preview"
-                      className="w-10 h-10 object-cover border border-outline-variant"
-                    />
-                    <span className="text-micro text-green-400 font-sans font-bold uppercase">Pronto!</span>
-                  </div>
-                ) : (
-                  <span className="text-micro text-on-surface-variant uppercase font-bold tracking-wider">Nenhum arquivo selecionado</span>
-                )}
-              </div>
+          <div id="create-camp-ilustracao">
+            <ImageField
+              label="Ilustração (Imagem de Capa)"
+              variant="banner"
+              deferred
+              onDeferredChange={setNewCampDeferredImage}
+              helpNote="A imagem é enviada ao criar a campanha."
+              canRemove={false}
+              removeActor="owner"
+              onChange={() => {}}
+              disabled={createCampaignMutation.isPending || isUploadingIllustration}
+            />
+            {createFieldErrors.ilustracao && (
+              <p role="alert" className="text-micro text-error font-sans font-bold mt-1">
+                {createFieldErrors.ilustracao}
+              </p>
             )}
           </div>
         </div>
@@ -981,7 +880,7 @@ export default function CampaignsView({
       {/* MODAL: Visualizar / Editar Campanha */}
       <Modal
         isOpen={!!selectedCampaign}
-        onClose={isSavingCampaign ? () => undefined : handleCloseEdit}
+        onClose={isSavingCampaign || editImageBusy ? () => undefined : handleCloseEdit}
         title={user.role === 'dm' ? 'Editar Campanha' : 'Detalhes da Campanha'}
         icon={<BookOpen className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
@@ -994,12 +893,12 @@ export default function CampaignsView({
                 onClick={() => setCampaignToDelete(selectedCampaign)}
                 label="Remover"
                 variant="danger-ghost"
-                disabled={isSavingCampaign}
+                disabled={isSavingCampaign || editImageBusy}
               />
               <SaveButton
                 type="submit"
-                disabled={isSavingCampaign}
-                label="Salvar"
+                disabled={isSavingCampaign || editImageBusy}
+                label={updateCampaignMutation.isPending ? "Salvando..." : "Salvar"}
                 variant="primary-ghost"
               />
             </div>
@@ -1013,18 +912,33 @@ export default function CampaignsView({
             </label>
             <div className="w-full">
               <input
+                id="edit-camp-name"
                 type="text"
                 required
-                maxLength={50}
+                maxLength={TEXT_LIMITS.SHORT}
                 disabled={user.role !== 'dm'}
                 value={editCampName}
-                onChange={(e) => setEditCampName(e.target.value)}
-                className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary disabled:opacity-50 rounded-none"
+                onChange={(e) => {
+                  setEditCampName(e.target.value);
+                  if (editFieldErrors.name) {
+                    setEditFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.name;
+                      return next;
+                    });
+                  }
+                }}
+                className={`w-full bg-surface-container border ${editFieldErrors.name ? 'border-error' : 'border-outline-variant'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary disabled:opacity-50 rounded-none ${editCampName.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
               />
-              {editCampName.length >= 50 && (
+              {editCampName.length >= TEXT_LIMITS.SHORT && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {limitReachedLabel(TEXT_LIMITS.SHORT)}
                 </div>
+              )}
+              {editFieldErrors.name && (
+                <p role="alert" className="text-micro text-error font-sans font-bold mt-1">
+                  {editFieldErrors.name}
+                </p>
               )}
             </div>
           </div>
@@ -1035,22 +949,37 @@ export default function CampaignsView({
             </label>
             <div className="w-full">
               <input
+                id="edit-camp-subtitulo"
                 type="text"
-                maxLength={50}
+                maxLength={TEXT_LIMITS.SHORT}
                 disabled={user.role !== 'dm'}
                 value={editCampSubtitle}
-                onChange={(e) => setEditCampSubtitle(e.target.value)}
-                className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary disabled:opacity-50 rounded-none ${editCampSubtitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
+                onChange={(e) => {
+                  setEditCampSubtitle(e.target.value);
+                  if (editFieldErrors.subtitulo) {
+                    setEditFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.subtitulo;
+                      return next;
+                    });
+                  }
+                }}
+                className={`w-full bg-surface-container border ${editFieldErrors.subtitulo ? 'border-error' : 'border-outline-variant'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary disabled:opacity-50 rounded-none ${editCampSubtitle.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
               />
-              {editCampSubtitle.length >= 50 && (
+              {editCampSubtitle.length >= TEXT_LIMITS.SHORT && (
                 <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {limitReachedLabel(TEXT_LIMITS.SHORT)}
                 </div>
+              )}
+              {editFieldErrors.subtitulo && (
+                <p role="alert" className="text-micro text-error font-sans font-bold mt-1">
+                  {editFieldErrors.subtitulo}
+                </p>
               )}
             </div>
           </div>
 
-          <div>
+          <div id="edit-camp-universo">
             <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
               Universo
             </label>
@@ -1066,95 +995,45 @@ export default function CampaignsView({
                 { value: "Outro", label: "Outro" },
               ]}
             />
+            {editFieldErrors.universo && (
+              <p role="alert" className="text-micro text-error font-sans font-bold mt-1">
+                {editFieldErrors.universo}
+              </p>
+            )}
           </div>
 
-          {user.role === 'dm' && (
-            <div>
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
-                Ilustração (Imagem de Capa)
-              </label>
-              <div className="flex gap-4 mb-3">
-                <button
-                  type="button"
-                  onClick={() => setEditCampIlustracaoType('link')}
-                  disabled={isSavingCampaign}
-                  className={`disabled:opacity-50 disabled:cursor-not-allowed flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${editCampIlustracaoType === 'link' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
-                >
-                  <Link className="w-3 h-3" />
-                  Link da Imagem
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditCampIlustracaoType('upload')}
-                  disabled={isSavingCampaign}
-                  className={`disabled:opacity-50 disabled:cursor-not-allowed flex-1 py-2 border text-micro font-sans font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${editCampIlustracaoType === 'upload' ? 'bg-primary/10 border-primary text-primary' : 'border-outline-variant/40 text-on-surface-variant'}`}
-                >
-                  <ImageIcon className="w-3 h-3" />
-                  Fazer Upload
-                </button>
-              </div>
-
-              {editCampIlustracaoType === 'link' ? (
-                <div className="w-full">
-              <input
-                    type="url"
-                    maxLength={500}
-                    value={editCampIlustracaoLink}
-                    onChange={(e) => setEditCampIlustracaoLink(e.target.value)}
-                    placeholder="Ex: https://imagens.com/minha-arte.jpg"
-                    className={`w-full bg-surface-container border border-outline-variant text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 rounded-none ${editCampIlustracaoLink.length >= 500 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
-                  />
-              {editCampIlustracaoLink.length >= 500 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (500)
-                </div>
-              )}
-            </div>
-              ) : (
-                <div className="flex items-center gap-4">
-                  <button
-                    type="button"
-                    onClick={() => editFileInputRef.current?.click()}
-                    disabled={isSavingCampaign}
-                    className="px-4 py-2 bg-surface-container-high border border-outline-variant/60 text-xs font-sans font-bold uppercase tracking-widest hover:bg-surface-container-high text-on-surface cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    Selecionar Arquivo
-                  </button>
-                  <input
-                    type="file"
-                    ref={editFileInputRef}
-                    accept="image/*"
-                    onChange={(e) => handleFileChange(e, true)}
-                    className="hidden"
-                  />
-                  {editCampIlustracaoBase64 ? (
-                    <div className="flex items-center gap-2">
-                      <ImageWithFallback
-                        src={editCampIlustracaoBase64}
-                        alt="Preview"
-                        className="w-10 h-10 object-cover border border-outline-variant"
-                      />
-                      <span className="text-micro text-green-400 font-sans font-bold uppercase">Pronto!</span>
-                    </div>
-                  ) : (
-                    <span className="text-micro text-on-surface-variant uppercase font-bold tracking-wider">Nenhum arquivo selecionado</span>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Cover Preview during editing */}
-          {(editCampIlustracaoType === 'link' ? editCampIlustracaoLink : editCampIlustracaoBase64) && (
-            <div className="mt-2 border border-outline-variant/30 h-28 overflow-hidden bg-black/40">
-              <ImageWithFallback
-                src={editCampIlustracaoType === 'link' ? editCampIlustracaoLink : editCampIlustracaoBase64}
-                alt="Preview"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover opacity-75"
-              />
-            </div>
-          )}
+          <div id="edit-camp-ilustracao">
+            <ImageField
+              label="Ilustração (Imagem de Capa)"
+              variant="banner"
+              campaignId={selectedCampaign.id}
+              removalMode="on-save"
+              imageKey={editCampImage.key}
+              imageUrl={editCampImage.url}
+              originalKey={editOriginalImageKey}
+              emptyNote={editOriginalImageKey && !editCampImage.key ? 'A imagem será apagada ao salvar.' : undefined}
+              canRemove={Boolean(user.role === 'dm' || isAdmin)}
+              removeActor={user.role === 'dm' ? 'owner' : 'admin'}
+              editable={user.role === 'dm'}
+              onChange={(key, url) => {
+                setEditCampImage({ key, url });
+                if (editFieldErrors.ilustracao) {
+                  setEditFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.ilustracao;
+                    return next;
+                  });
+                }
+              }}
+              onBusyChange={setEditImageBusy}
+              disabled={isSavingCampaign}
+            />
+            {editFieldErrors.ilustracao && (
+              <p role="alert" className="text-micro text-error font-sans font-bold mt-1">
+                {editFieldErrors.ilustracao}
+              </p>
+            )}
+          </div>
         </fieldset>
       </Modal>
 
@@ -1488,15 +1367,20 @@ export default function CampaignsView({
             <input
               type="text"
               required
-              maxLength={20}
+              maxLength={TEXT_LIMITS.CODE}
               value={joinCode}
               onChange={(e) => {
                 setJoinCode(e.target.value.toUpperCase());
                 setJoinFeedback(null);
               }}
               placeholder="Ex: 8E54BC71A2F0"
-              className="w-full bg-surface-container border border-outline-variant text-on-surface font-mono tracking-widest text-base px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 uppercase rounded-none"
+              className={`w-full bg-surface-container border border-outline-variant ${joinCode.length >= TEXT_LIMITS.CODE ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} font-mono tracking-widest text-base px-3.5 py-2.5 focus:outline-none focus:border-primary placeholder-on-surface-variant/40 uppercase rounded-none`}
             />
+            {joinCode.length >= TEXT_LIMITS.CODE && (
+              <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                {limitReachedLabel(TEXT_LIMITS.CODE)}
+              </div>
+            )}
           </div>
 
           {joinFeedback && (

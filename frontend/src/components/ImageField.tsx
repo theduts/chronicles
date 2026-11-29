@@ -21,10 +21,12 @@ import {
   isDefinitiveReject,
 } from '../services/api/upload';
 
+export type DeferredImageSelection = { kind: 'file'; file: File } | { kind: 'link'; url: string };
+
 export interface ImageFieldProps {
   label: string;
-  imageKey: string | null;
-  imageUrl: string | null;
+  imageKey?: string | null;
+  imageUrl?: string | null;
   originalKey?: string | null;
   campaignId?: string;
   variant: 'portrait' | 'banner';
@@ -40,7 +42,7 @@ export interface ImageFieldProps {
   showSwap?: boolean;
   onSwapRequest?: () => void;
   deferred?: boolean;
-  onDeferredChange?: (selection: { kind: 'file'; file: File } | { kind: 'link'; url: string } | null) => void;
+  onDeferredChange?: (selection: DeferredImageSelection | null) => void;
   helpNote?: string;
   emptyNote?: string;
   emptyHeading?: string;
@@ -49,8 +51,8 @@ export interface ImageFieldProps {
 
 export default function ImageField({
   label,
-  imageKey,
-  imageUrl,
+  imageKey = null,
+  imageUrl = null,
   originalKey,
   campaignId,
   variant,
