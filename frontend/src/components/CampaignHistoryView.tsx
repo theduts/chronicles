@@ -236,27 +236,11 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         setIsEditingStory(false);
         toast.success('História da campanha salva com sucesso!');
       } catch (err: any) {
-        // Fallback to full update
-        try {
-          await api.put(`/campaigns/${campaignId}`, {
-            name: activeCampaign?.name,
-            subtitulo: activeCampaign?.subtitulo,
-            universo: activeCampaign?.universo,
-            currentAct: activeCampaign?.currentAct,
-            ilustracao: activeCampaign?.ilustracao || activeCampaign?.illustrationUrl,
-            lore: editedStory,
-          });
-          queryClient.invalidateQueries({ queryKey: ['campaigns'] });
-          setStoryText(editedStory);
-          setIsEditingStory(false);
-          toast.success('História da campanha salva com sucesso!');
-        } catch (fallbackErr: any) {
-          console.error('Erro ao salvar história da campanha:', fallbackErr);
-          const errorPayload = fallbackErr?.response?.data || err?.response?.data;
-          const msg = errorPayload?.errors?.lore || errorPayload?.detail || 'Erro ao persistir história da campanha.';
-          setStoryError(msg);
-          toast.error(msg);
-        }
+        console.error('Erro ao salvar história da campanha:', err);
+        const errorPayload = err?.response?.data;
+        const msg = errorPayload?.errors?.lore || errorPayload?.detail || 'Erro ao persistir história da campanha.';
+        setStoryError(msg);
+        toast.error(msg);
       } finally {
         setIsSavingStory(false);
       }
