@@ -120,7 +120,7 @@ public class MediaAssetService {
         if (key == null || !STORAGE_KEY_PATTERN.matcher(key).matches()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Imagem não encontrada");
         }
-        MediaAsset asset = mediaAssetRepository.findByStorageKey(key)
+        MediaAsset asset = mediaAssetRepository.findByStorageKeyForUpdate(key)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Imagem não encontrada"));
         if (!asset.getOwnerId().equals(user.getId())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Imagem não encontrada");
