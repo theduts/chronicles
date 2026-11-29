@@ -269,11 +269,10 @@ export default function ImageField({
       }
 
       const discardKey = uploadKeyToDiscard(originalKey, imageKey);
+      await onChange(null, null);
       if (discardKey) {
         deleteImage(discardKey).catch(() => undefined);
       }
-
-      await onChange(null, null);
       toast.success(removalToastMessage({ removeActor, variant, removalMode, subjectName }));
       setIsConfirmOpen(false);
       setShowActions(false);
