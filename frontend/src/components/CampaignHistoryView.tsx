@@ -49,8 +49,13 @@ import { useCampaignNpcs } from '../hooks/useNpcMutations';
 import { toRoman, formatDisplayDate } from './ChroniclesView';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
-import { isDefinitiveReject, keyFromUrl, releaseImage, releaseImageIfUnshared, uploadImage } from '../services/api/upload';
+import { deleteImage, isDefinitiveReject, keyFromUrl, releaseImage, releaseImageIfUnshared, uploadImage } from '../services/api/upload';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
+import ImageField from './ImageField';
+import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
+import { uploadKeyToDiscard, imageErrorMessage } from '../utils/imageField';
+import { isAdminUser } from '../utils/roles';
+import { useAppStore } from '../store/useAppStore';
 
 interface CampaignHistoryViewProps {
   onBack: () => void;
@@ -71,7 +76,7 @@ interface PhotoItem {
   url: string;
   description: string;
   date?: string;
-  sourceType?: 'lore' | 'chronicle' | 'photo';
+  sourceType?: 'lore' | 'chronicle' | 'gallery' | 'local';
   createdAt?: string;
 }
 
@@ -86,6 +91,7 @@ interface PantheonItem {
   worshippers: string;
   alignment: string;
   image?: string;
+  imageKey?: string;
   isVisible?: boolean;
 }
 
@@ -100,6 +106,7 @@ interface FactionItem {
   allies: string[];
   enemies: string[];
   image?: string;
+  imageKey?: string;
   isVisible?: boolean;
 }
 
@@ -113,6 +120,7 @@ interface GeoItem {
   description: string;
   secrets: string;
   image?: string;
+  imageKey?: string;
   isVisible?: boolean;
 }
 
@@ -121,6 +129,7 @@ interface MapItem {
   title: string;
   scale: string;
   url: string;
+  imageKey?: string;
   description: string;
   poiCount: number;
   isVisible?: boolean;
@@ -173,7 +182,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     return [];
   };
 
-  const isDmUser = userRole === 'dm' || activeCampaign?.isDm === true;
+  const currentUser = useAppStore((s) => s.user);
+  const isAdmin = isAdminUser(currentUser);
+  const isDmUser = userRole === 'dm' || activeCampaign?.isDm === true || isAdmin;
   const queryClient = useQueryClient();
 
   // Story state initialized from activeCampaign?.lore or localStorage fallback
@@ -272,6 +283,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         worshippers: (l.data?.worshippers as string) || '',
         alignment: (l.data?.alignment as string) || '',
         image: l.imageUrl || '',
+        imageKey: l.imageKey,
         isVisible: l.isVisible !== false,
       }));
     }
@@ -291,6 +303,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         allies: (l.data?.allies as string[]) || [],
         enemies: (l.data?.enemies as string[]) || [],
         image: l.imageUrl || '',
+        imageKey: l.imageKey,
         isVisible: l.isVisible !== false,
       }));
     }
@@ -309,6 +322,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         description: l.description || '',
         secrets: (l.data?.secrets as string) || '',
         image: l.imageUrl || '',
+        imageKey: l.imageKey,
         isVisible: l.isVisible !== false,
       }));
     }
@@ -322,6 +336,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         title: l.title,
         scale: (l.data?.scale as string) || '1:1000',
         url: l.imageUrl || '',
+        imageKey: l.imageKey,
         description: l.description || '',
         poiCount: typeof l.data?.poiCount === 'number' ? l.data.poiCount : 0,
         isVisible: l.isVisible !== false,
@@ -372,7 +387,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
       // 1. Fotos adicionadas diretamente à Galeria
       dbLore
-        .filter((l) => (l.category === 'galeria' || l.category === 'photo') && !!l.imageUrl)
+        .filter((l) => l.category === 'galeria' && !!l.imageUrl)
         .forEach((l) => {
           items.push({
             id: l.id,
@@ -381,7 +396,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
             url: l.imageUrl || '',
             description: l.description || '',
             date: (l.data?.date as string) || '',
-            sourceType: 'photo',
+            sourceType: 'gallery',
             createdAt: l.createdAt || l.updatedAt || '',
           });
         });
@@ -493,7 +508,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     }
 
     // Local / Offline fallback
-    const items: PhotoItem[] = localPhotos.map((p) => ({ ...p, sourceType: 'photo' as const }));
+    const items: PhotoItem[] = localPhotos.map((p) => ({ ...p, sourceType: 'local' as const }));
     localPantheon.filter((p) => !!p.image).forEach((p) => {
       items.push({
         id: `pan-${p.id}`,
@@ -558,6 +573,17 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [editGodSymbol, setEditGodSymbol] = useState('');
   const [editGodWorshippers, setEditGodWorshippers] = useState('');
   const [editGodImage, setEditGodImage] = useState('');
+  const [editGodImageState, setEditGodImageState] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [editGodOriginalKey, setEditGodOriginalKey] = useState<string | null>(null);
+  const [editGodImageBusy, setEditGodImageBusy] = useState(false);
+  const [editGodFieldErrors, setEditGodFieldErrors] = useState<Record<string, string>>({});
+
+  const discardPendingGodImage = () => {
+    const discard = uploadKeyToDiscard(editGodOriginalKey, editGodImageState.key);
+    if (discard) {
+      deleteImage(discard).catch(() => undefined);
+    }
+  };
 
   // Faction modal / add states
   const [selectedFaction, setSelectedFaction] = useState<FactionItem | null>(null);
@@ -569,6 +595,17 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [editFactionAllies, setEditFactionAllies] = useState('');
   const [editFactionEnemies, setEditFactionEnemies] = useState('');
   const [editFactionImage, setEditFactionImage] = useState('');
+  const [editFactionImageState, setEditFactionImageState] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [editFactionOriginalKey, setEditFactionOriginalKey] = useState<string | null>(null);
+  const [editFactionImageBusy, setEditFactionImageBusy] = useState(false);
+  const [editFactionFieldErrors, setEditFactionFieldErrors] = useState<Record<string, string>>({});
+
+  const discardPendingFactionImage = () => {
+    const discard = uploadKeyToDiscard(editFactionOriginalKey, editFactionImageState.key);
+    if (discard) {
+      deleteImage(discard).catch(() => undefined);
+    }
+  };
 
   // Geography modal / add states
   const [selectedGeo, setSelectedGeo] = useState<GeoItem | null>(null);
@@ -580,6 +617,17 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [editGeoDescription, setEditGeoDescription] = useState('');
   const [editGeoSecrets, setEditGeoSecrets] = useState('');
   const [editGeoImage, setEditGeoImage] = useState('');
+  const [editGeoImageState, setEditGeoImageState] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [editGeoOriginalKey, setEditGeoOriginalKey] = useState<string | null>(null);
+  const [editGeoImageBusy, setEditGeoImageBusy] = useState(false);
+  const [editGeoFieldErrors, setEditGeoFieldErrors] = useState<Record<string, string>>({});
+
+  const discardPendingGeoImage = () => {
+    const discard = uploadKeyToDiscard(editGeoOriginalKey, editGeoImageState.key);
+    if (discard) {
+      deleteImage(discard).catch(() => undefined);
+    }
+  };
 
   // Helper for generic file upload
   // Uploads ainda não persistidos, por campo (a identidade do setter é o campo). Só a key pendente pode ser apagada
@@ -657,7 +705,18 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [editMapTitle, setEditMapTitle] = useState('');
   const [editMapUrl, setEditMapUrl] = useState('');
   const [editMapDescription, setEditMapDescription] = useState('');
+  const [editMapImageState, setEditMapImageState] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [editMapOriginalKey, setEditMapOriginalKey] = useState<string | null>(null);
+  const [editMapImageBusy, setEditMapImageBusy] = useState(false);
+  const [editMapFieldErrors, setEditMapFieldErrors] = useState<Record<string, string>>({});
   const mapDescRef = useRef<HTMLTextAreaElement>(null);
+
+  const discardPendingMapImage = () => {
+    const discard = uploadKeyToDiscard(editMapOriginalKey, editMapImageState.key);
+    if (discard) {
+      deleteImage(discard).catch(() => undefined);
+    }
+  };
 
   // Persona modal / edit states
   const [selectedPersona, setSelectedPersona] = useState<PersonaItem | null>(null);
@@ -756,6 +815,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       setEditGodSymbol(selectedGod.symbol || '');
       setEditGodWorshippers(selectedGod.worshippers || '');
       setEditGodImage(selectedGod.image || '');
+      setEditGodImageState({ key: selectedGod.imageKey ?? null, url: selectedGod.image || null });
+      setEditGodOriginalKey(selectedGod.imageKey ?? null);
+      setEditGodFieldErrors({});
     }
   }, [selectedGod]);
 
@@ -768,6 +830,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       setEditFactionAllies((selectedFaction.allies || []).join(', '));
       setEditFactionEnemies((selectedFaction.enemies || []).join(', '));
       setEditFactionImage(selectedFaction.image || '');
+      setEditFactionImageState({ key: selectedFaction.imageKey ?? null, url: selectedFaction.image || null });
+      setEditFactionOriginalKey(selectedFaction.imageKey ?? null);
+      setEditFactionFieldErrors({});
     }
   }, [selectedFaction]);
 
@@ -780,6 +845,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       setEditGeoDescription(selectedGeo.description || '');
       setEditGeoSecrets(selectedGeo.secrets || '');
       setEditGeoImage(selectedGeo.image || '');
+      setEditGeoImageState({ key: selectedGeo.imageKey ?? null, url: selectedGeo.image || null });
+      setEditGeoOriginalKey(selectedGeo.imageKey ?? null);
+      setEditGeoFieldErrors({});
     }
   }, [selectedGeo]);
 
@@ -788,6 +856,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       setEditMapTitle(selectedMap.title || '');
       setEditMapUrl(selectedMap.url || '');
       setEditMapDescription(selectedMap.description || '');
+      setEditMapImageState({ key: selectedMap.imageKey ?? null, url: selectedMap.url || null });
+      setEditMapOriginalKey(selectedMap.imageKey ?? null);
+      setEditMapFieldErrors({});
     }
   }, [selectedMap]);
 
@@ -920,11 +991,31 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     }
   };
 
+  const scrollFirstError = (prefix: string, errors: Record<string, string>, renderedFields: string[]) => {
+    let scrolled = false;
+    for (const field of renderedFields) {
+      if (errors[field]) {
+        const el = document.getElementById(`${prefix}-${field}`);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          scrolled = true;
+          break;
+        }
+      }
+    }
+    const errorKeys = Object.keys(errors);
+    const unrenderedKey = errorKeys.find((k) => !renderedFields.includes(k) || !document.getElementById(`${prefix}-${k}`));
+    if (!scrolled && unrenderedKey) {
+      toast.error(errors[unrenderedKey]);
+    }
+  };
+
   const handleCreateNewMap = () => {
     if (!campaignId) {
       toast.error('Crie uma campanha antes para vincular este mapa!');
       return;
     }
+    discardPendingMapImage();
     const newMap: MapItem = {
       id: `map-${Date.now()}`,
       title: '',
@@ -937,35 +1028,58 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     setSelectedMap(newMap);
   };
 
-  const handleSaveMap = (e?: React.FormEvent) => {
+  const handleSaveMap = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedMap) return;
+
+    const effectiveKey = editMapImageState.key !== undefined
+      ? editMapImageState.key
+      : (selectedMap.imageKey ?? null);
 
     const updatedMapItem: MapItem = {
       ...selectedMap,
       title: editMapTitle.trim() || selectedMap.title || 'Novo Mapa',
-      url: editMapUrl.trim() || selectedMap.url,
+      url: editMapImageState.url || selectedMap.url,
+      imageKey: effectiveKey ?? undefined,
       description: editMapDescription.trim(),
     };
 
-    const imgOpts = imageSaveOptions(setEditMapUrl, selectedMap.url, updatedMapItem.url, selectedMap.id);
     if (campaignId) {
       const isExisting = selectedMap.id && !selectedMap.id.startsWith('map-');
       const payload = {
         category: 'mapa',
         title: updatedMapItem.title,
         description: updatedMapItem.description,
-        imageUrl: updatedMapItem.url,
+        imageUrl: effectiveKey,
         isVisible: updatedMapItem.isVisible !== false,
         data: {
           scale: updatedMapItem.scale,
           poiCount: updatedMapItem.poiCount,
         },
       };
-      if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedMap.id, payload }, imgOpts);
-      } else {
-        createLoreMutation.mutate(payload, imgOpts);
+      try {
+        if (isExisting) {
+          await updateLoreMutation.mutateAsync({ loreId: selectedMap.id, payload });
+        } else {
+          await createLoreMutation.mutateAsync(payload);
+        }
+        setSelectedMap(null);
+        setEditMapFieldErrors({});
+      } catch (err: any) {
+        console.error('Erro ao salvar mapa:', err);
+        if (!isExisting && isDefinitiveReject(err)) {
+          discardPendingMapImage();
+        }
+        const data = err?.response?.data;
+        if (data?.errors && typeof data.errors === 'object') {
+          const errors = data.errors as Record<string, string>;
+          setEditMapFieldErrors(errors);
+          scrollFirstError('map-field', errors, ['title', 'description', 'imageUrl', 'data']);
+        } else if (data?.detail) {
+          toast.error(data.detail);
+        } else {
+          toast.error('Erro ao salvar mapa.');
+        }
       }
     } else {
       const exists = maps.some((m) => m.id === selectedMap.id);
@@ -973,24 +1087,18 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? maps.map((m) => (m.id === selectedMap.id ? updatedMapItem : m))
         : [...maps, updatedMapItem];
       saveMaps(updatedList);
-      imgOpts.onSuccess();
+      setSelectedMap(null);
     }
-    setSelectedMap(null);
   };
 
   const handleDeleteMap = () => {
     if (!selectedMap) return;
-    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
-    discardPendingUpload(setEditMapUrl);
-    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageUrl = selectedMap.url;
-    const others = otherImageUrls(selectedMap.id);
+    discardPendingMapImage();
     if (campaignId && selectedMap.id && !selectedMap.id.startsWith('map-')) {
-      deleteLoreMutation.mutate(selectedMap.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
+      deleteLoreMutation.mutate(selectedMap.id);
     } else {
       const updatedList = maps.filter((m) => m.id !== selectedMap.id);
       saveMaps(updatedList);
-      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedMap(null);
     setShowDeleteMapConfirm(false);
@@ -1044,7 +1152,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       toast.error('Crie uma campanha antes para vincular este local!');
       return;
     }
-    setEditGeoImage('');
+    discardPendingGeoImage();
     const newLoc: GeoItem = {
       id: `geo-${Date.now()}`,
       name: '',
@@ -1060,9 +1168,13 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     setSelectedGeo(newLoc);
   };
 
-  const handleSaveGeo = (e?: React.FormEvent) => {
+  const handleSaveGeo = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedGeo) return;
+
+    const effectiveKey = editGeoImageState.key !== undefined
+      ? editGeoImageState.key
+      : (selectedGeo.imageKey ?? null);
 
     const updatedGeo: GeoItem = {
       ...selectedGeo,
@@ -1072,17 +1184,17 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       population: editGeoPopulation.trim(),
       description: editGeoDescription.trim(),
       secrets: editGeoSecrets.trim(),
-      image: editGeoImage.trim(),
+      image: editGeoImageState.url || selectedGeo.image,
+      imageKey: effectiveKey ?? undefined,
     };
 
-    const imgOpts = imageSaveOptions(setEditGeoImage, selectedGeo.image, updatedGeo.image, selectedGeo.id);
     if (campaignId) {
       const isExisting = selectedGeo.id && !selectedGeo.id.startsWith('geo-');
       const payload = {
         category: 'geografia',
         title: updatedGeo.name,
         description: updatedGeo.description,
-        imageUrl: updatedGeo.image,
+        imageUrl: effectiveKey,
         isVisible: updatedGeo.isVisible !== false,
         data: {
           region: updatedGeo.region,
@@ -1092,10 +1204,29 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
           dangerLevel: updatedGeo.dangerLevel,
         },
       };
-      if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedGeo.id, payload }, imgOpts);
-      } else {
-        createLoreMutation.mutate(payload, imgOpts);
+      try {
+        if (isExisting) {
+          await updateLoreMutation.mutateAsync({ loreId: selectedGeo.id, payload });
+        } else {
+          await createLoreMutation.mutateAsync(payload);
+        }
+        setSelectedGeo(null);
+        setEditGeoFieldErrors({});
+      } catch (err: any) {
+        console.error('Erro ao salvar local:', err);
+        if (!isExisting && isDefinitiveReject(err)) {
+          discardPendingGeoImage();
+        }
+        const data = err?.response?.data;
+        if (data?.errors && typeof data.errors === 'object') {
+          const errors = data.errors as Record<string, string>;
+          setEditGeoFieldErrors(errors);
+          scrollFirstError('geo-field', errors, ['title', 'description', 'imageUrl', 'data']);
+        } else if (data?.detail) {
+          toast.error(data.detail);
+        } else {
+          toast.error('Erro ao salvar local.');
+        }
       }
     } else {
       const exists = geo.some((g) => g.id === selectedGeo.id);
@@ -1103,24 +1234,18 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? geo.map((g) => (g.id === selectedGeo.id ? updatedGeo : g))
         : [...geo, updatedGeo];
       saveGeo(updatedList);
-      imgOpts.onSuccess();
+      setSelectedGeo(null);
     }
-    setSelectedGeo(null);
   };
 
   const handleDeleteGeo = () => {
     if (!selectedGeo) return;
-    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
-    discardPendingUpload(setEditGeoImage);
-    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageUrl = selectedGeo.image;
-    const others = otherImageUrls(selectedGeo.id);
+    discardPendingGeoImage();
     if (campaignId && selectedGeo.id && !selectedGeo.id.startsWith('geo-')) {
-      deleteLoreMutation.mutate(selectedGeo.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
+      deleteLoreMutation.mutate(selectedGeo.id);
     } else {
       const updatedList = geo.filter((g) => g.id !== selectedGeo.id);
       saveGeo(updatedList);
-      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedGeo(null);
     setShowDeleteGeoConfirm(false);
@@ -1131,7 +1256,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       toast.error('Crie uma campanha antes para vincular esta facção!');
       return;
     }
-    setEditFactionImage('');
+    discardPendingFactionImage();
     const newFac: FactionItem = {
       id: `fac-${Date.now()}`,
       name: '',
@@ -1148,7 +1273,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     setSelectedFaction(newFac);
   };
 
-  const handleSaveFaction = (e?: React.FormEvent) => {
+  const handleSaveFaction = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedFaction) return;
     const parsedAllies = editFactionAllies
@@ -1161,6 +1286,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       .map((e) => e.trim())
       .filter(Boolean);
 
+    const effectiveKey = editFactionImageState.key !== undefined
+      ? editFactionImageState.key
+      : (selectedFaction.imageKey ?? null);
+
     const updatedFaction: FactionItem = {
       ...selectedFaction,
       name: editFactionName.trim() || selectedFaction.name || 'Nova Facção',
@@ -1169,17 +1298,17 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       description: editFactionDescription.trim(),
       allies: parsedAllies,
       enemies: parsedEnemies,
-      image: editFactionImage.trim(),
+      image: editFactionImageState.url || selectedFaction.image,
+      imageKey: effectiveKey ?? undefined,
     };
 
-    const imgOpts = imageSaveOptions(setEditFactionImage, selectedFaction.image, updatedFaction.image, selectedFaction.id);
     if (campaignId) {
       const isExisting = selectedFaction.id && !selectedFaction.id.startsWith('fac-');
       const payload = {
         category: 'faccao',
         title: updatedFaction.name,
         description: updatedFaction.description,
-        imageUrl: updatedFaction.image,
+        imageUrl: effectiveKey,
         isVisible: updatedFaction.isVisible !== false,
         data: {
           leader: updatedFaction.leader,
@@ -1190,10 +1319,29 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
           enemies: updatedFaction.enemies,
         },
       };
-      if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedFaction.id, payload }, imgOpts);
-      } else {
-        createLoreMutation.mutate(payload, imgOpts);
+      try {
+        if (isExisting) {
+          await updateLoreMutation.mutateAsync({ loreId: selectedFaction.id, payload });
+        } else {
+          await createLoreMutation.mutateAsync(payload);
+        }
+        setSelectedFaction(null);
+        setEditFactionFieldErrors({});
+      } catch (err: any) {
+        console.error('Erro ao salvar facção:', err);
+        if (!isExisting && isDefinitiveReject(err)) {
+          discardPendingFactionImage();
+        }
+        const data = err?.response?.data;
+        if (data?.errors && typeof data.errors === 'object') {
+          const errors = data.errors as Record<string, string>;
+          setEditFactionFieldErrors(errors);
+          scrollFirstError('faction-field', errors, ['title', 'description', 'imageUrl', 'data']);
+        } else if (data?.detail) {
+          toast.error(data.detail);
+        } else {
+          toast.error('Erro ao salvar facção.');
+        }
       }
     } else {
       const exists = factions.some((f) => f.id === selectedFaction.id);
@@ -1201,24 +1349,18 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? factions.map((f) => (f.id === selectedFaction.id ? updatedFaction : f))
         : [...factions, updatedFaction];
       saveFactions(updatedList);
-      imgOpts.onSuccess();
+      setSelectedFaction(null);
     }
-    setSelectedFaction(null);
   };
 
   const handleDeleteFaction = () => {
     if (!selectedFaction) return;
-    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
-    discardPendingUpload(setEditFactionImage);
-    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageUrl = selectedFaction.image;
-    const others = otherImageUrls(selectedFaction.id);
+    discardPendingFactionImage();
     if (campaignId && selectedFaction.id && !selectedFaction.id.startsWith('fac-')) {
-      deleteLoreMutation.mutate(selectedFaction.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
+      deleteLoreMutation.mutate(selectedFaction.id);
     } else {
       const updatedList = factions.filter((f) => f.id !== selectedFaction.id);
       saveFactions(updatedList);
-      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedFaction(null);
     setShowDeleteFactionConfirm(false);
@@ -1250,7 +1392,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       toast.error('Crie uma campanha antes para vincular esta deidade!');
       return;
     }
-    setEditGodImage('');
+    discardPendingGodImage();
     const newGod: PantheonItem = {
       id: `god-${Date.now()}`,
       name: '',
@@ -1267,13 +1409,17 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     setSelectedGod(newGod);
   };
 
-  const handleSaveGod = (e?: React.FormEvent) => {
+  const handleSaveGod = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedGod) return;
     const parsedDomains = editGodDomains
       .split(',')
       .map((d) => d.trim())
       .filter(Boolean);
+
+    const effectiveKey = editGodImageState.key !== undefined
+      ? editGodImageState.key
+      : (selectedGod.imageKey ?? null);
 
     const updatedGod: PantheonItem = {
       ...selectedGod,
@@ -1284,17 +1430,17 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       domains: parsedDomains.length > 0 ? parsedDomains : ['Geral'],
       symbol: editGodSymbol.trim(),
       worshippers: editGodWorshippers.trim(),
-      image: editGodImage.trim(),
+      image: editGodImageState.url || selectedGod.image,
+      imageKey: effectiveKey ?? undefined,
     };
 
-    const imgOpts = imageSaveOptions(setEditGodImage, selectedGod.image, updatedGod.image, selectedGod.id);
     if (campaignId) {
       const isExisting = selectedGod.id && !selectedGod.id.startsWith('pan-') && !selectedGod.id.startsWith('god-');
       const payload = {
         category: 'deidade',
         title: updatedGod.name,
         description: updatedGod.description,
-        imageUrl: updatedGod.image,
+        imageUrl: effectiveKey,
         isVisible: updatedGod.isVisible !== false,
         data: {
           title: updatedGod.title,
@@ -1305,10 +1451,29 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
           type: updatedGod.type,
         },
       };
-      if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedGod.id, payload }, imgOpts);
-      } else {
-        createLoreMutation.mutate(payload, imgOpts);
+      try {
+        if (isExisting) {
+          await updateLoreMutation.mutateAsync({ loreId: selectedGod.id, payload });
+        } else {
+          await createLoreMutation.mutateAsync(payload);
+        }
+        setSelectedGod(null);
+        setEditGodFieldErrors({});
+      } catch (err: any) {
+        console.error('Erro ao salvar deidade:', err);
+        if (!isExisting && isDefinitiveReject(err)) {
+          discardPendingGodImage();
+        }
+        const data = err?.response?.data;
+        if (data?.errors && typeof data.errors === 'object') {
+          const errors = data.errors as Record<string, string>;
+          setEditGodFieldErrors(errors);
+          scrollFirstError('god-field', errors, ['title', 'description', 'imageUrl', 'data']);
+        } else if (data?.detail) {
+          toast.error(data.detail);
+        } else {
+          toast.error('Erro ao salvar deidade.');
+        }
       }
     } else {
       const exists = pantheon.some((g) => g.id === selectedGod.id);
@@ -1316,24 +1481,18 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? pantheon.map((g) => (g.id === selectedGod.id ? updatedGod : g))
         : [...pantheon, updatedGod];
       savePantheon(updatedList);
-      imgOpts.onSuccess();
+      setSelectedGod(null);
     }
-    setSelectedGod(null);
   };
 
   const handleDeleteGod = () => {
     if (!selectedGod) return;
-    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
-    discardPendingUpload(setEditGodImage);
-    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageUrl = selectedGod.image;
-    const others = otherImageUrls(selectedGod.id);
+    discardPendingGodImage();
     if (campaignId && selectedGod.id && !selectedGod.id.startsWith('pan-') && !selectedGod.id.startsWith('god-')) {
-      deleteLoreMutation.mutate(selectedGod.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
+      deleteLoreMutation.mutate(selectedGod.id);
     } else {
       const updatedList = pantheon.filter((g) => g.id !== selectedGod.id);
       savePantheon(updatedList);
-      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedGod(null);
     setShowDeleteGodConfirm(false);
@@ -1344,10 +1503,19 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [showAddPhotoModal, setShowAddPhotoModal] = useState(false);
   const [showDeletePhotoConfirm, setShowDeletePhotoConfirm] = useState(false);
   const [photoToDelete, setPhotoToDelete] = useState<PhotoItem | null>(null);
+  const [galleryCategoryFilter, setGalleryCategoryFilter] = useState('Todas');
   const [newPhotoTitle, setNewPhotoTitle] = useState('');
   const [newPhotoUrl, setNewPhotoUrl] = useState('');
   const [newPhotoDesc, setNewPhotoDesc] = useState('');
-  const [galleryCategoryFilter, setGalleryCategoryFilter] = useState<string>('Todas');
+  const [photoImageState, setPhotoImageState] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [photoImageBusy, setPhotoImageBusy] = useState(false);
+  const [photoFieldErrors, setPhotoFieldErrors] = useState<Record<string, string>>({});
+
+  const discardPendingPhotoImage = () => {
+    if (photoImageState.key) {
+      deleteImage(photoImageState.key).catch(() => undefined);
+    }
+  };
 
   const galleryCategories = React.useMemo(() => {
     const cats = new Set(photos.map((p) => p.category).filter(Boolean));
@@ -1370,16 +1538,12 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
   const handleDeletePhoto = () => {
     if (!photoToDelete) return;
-    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageUrl = photoToDelete.url;
-    const others = otherImageUrls(photoToDelete.id);
-    if (photoToDelete.sourceType === 'photo' || (!photoToDelete.sourceType && !photoToDelete.id.startsWith('photo-'))) {
+    if (photoToDelete.sourceType === 'gallery' || photoToDelete.sourceType === 'local' || (!photoToDelete.sourceType && !photoToDelete.id.startsWith('photo-'))) {
       if (campaignId && photoToDelete.id && !photoToDelete.id.startsWith('photo-')) {
-        deleteLoreMutation.mutate(photoToDelete.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
+        deleteLoreMutation.mutate(photoToDelete.id);
       } else {
         const updatedList = localPhotos.filter((p) => p.id !== photoToDelete.id);
         savePhotos(updatedList);
-        releaseImageIfUnshared(imageUrl, others);
       }
     } else {
       toast.info(`Esta imagem pertence a ${photoToDelete.category} e deve ser gerenciada em seu respectivo card.`);
@@ -1417,41 +1581,50 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [selectedPhoto, activePhotoList]);
 
-  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
-
-  const handleAddPhoto = (e: React.FormEvent) => {
+  const handleAddPhoto = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPhotoUrl.trim() || newPhotoDesc.length > 300) return;
-    const item: PhotoItem = {
-      id: `photo-${Date.now()}`,
-      title: newPhotoTitle.trim() || 'Sem título',
-      category: 'Galeria',
-      url: newPhotoUrl.trim(),
-      description: newPhotoDesc.trim() || '',
-      date: 'Ato Ativo',
-    };
-    const imgOpts = imageSaveOptions(setNewPhotoUrl, undefined, item.url);
-    if (campaignId) {
-      createLoreMutation.mutate({
-        category: 'galeria',
-        title: item.title,
-        description: item.description,
-        imageUrl: item.url,
-        isVisible: true,
-        data: {
-          category: item.category,
-          date: item.date,
-        },
-      }, imgOpts);
-    } else {
-      savePhotos([item, ...photos]);
-      imgOpts.onSuccess();
-      toast.success('Imagem adicionada à galeria!');
+    if (!campaignId) {
+      toast.error('Imagens exigem uma campanha selecionada.');
+      return;
     }
-    setShowAddPhotoModal(false);
-    setNewPhotoTitle('');
-    setNewPhotoUrl('');
-    setNewPhotoDesc('');
+    if (!photoImageState.key || newPhotoDesc.length > TEXT_LIMITS.DESCRIPTION) return;
+
+    const payload = {
+      category: 'galeria',
+      title: newPhotoTitle.trim() || 'Sem título',
+      description: newPhotoDesc.trim() || '',
+      imageUrl: photoImageState.key,
+      isVisible: true,
+      data: {
+        category: 'Galeria',
+        date: 'Ato Ativo',
+      },
+    };
+
+    try {
+      await createLoreMutation.mutateAsync(payload);
+      setShowAddPhotoModal(false);
+      setNewPhotoTitle('');
+      setNewPhotoDesc('');
+      setPhotoImageState({ key: null, url: null });
+      setPhotoFieldErrors({});
+      toast.success('Imagem adicionada à galeria!');
+    } catch (err: any) {
+      console.error('Erro ao adicionar foto:', err);
+      if (isDefinitiveReject(err)) {
+        discardPendingPhotoImage();
+      }
+      const data = err?.response?.data;
+      if (data?.errors && typeof data.errors === 'object') {
+        const errors = data.errors as Record<string, string>;
+        setPhotoFieldErrors(errors);
+        scrollFirstError('photo-field', errors, ['title', 'description', 'imageUrl', 'data']);
+      } else if (data?.detail) {
+        toast.error(data.detail);
+      } else {
+        toast.error('Erro ao adicionar imagem à galeria.');
+      }
+    }
   };
 
   return (
@@ -2179,8 +2352,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       <Modal
         isOpen={!!selectedGod}
         onClose={() => {
-          discardPendingUpload(setEditGodImage);
+          if (editGodImageBusy) return;
+          discardPendingGodImage();
           setSelectedGod(null);
+          setEditGodFieldErrors({});
         }}
         title={
           isDmUser
@@ -2200,12 +2375,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   onClick={() => setShowDeleteGodConfirm(true)}
                   label="Remover"
                   variant="danger-ghost"
+                  disabled={editGodImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
                 />
               )}
               <SaveButton
                 type="submit"
-                label="Salvar"
+                label={createLoreMutation.isPending || updateLoreMutation.isPending ? 'Salvando...' : 'Salvar'}
                 variant="primary-ghost"
+                disabled={editGodImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
               />
             </div>
           ) : null
@@ -2276,37 +2453,56 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
         {selectedGod && isDmUser && (
           <div className="space-y-4 text-xs font-sans">
-            {(editGodImage?.trim() || selectedGod.image?.trim()) ? (
-              <div className="w-full bg-black/95 flex items-center justify-center p-2 overflow-hidden relative rounded-none border border-outline-variant/40 max-h-[36vh]">
-                <ImageWithFallback
-                  src={editGodImage.trim() || selectedGod.image}
-                  alt={editGodName || 'Prévia da Deidade'}
-                  className="max-w-full max-h-[32vh] object-contain mx-auto select-none"
-                  referrerPolicy="no-referrer"
-                />
+            {!campaignId ? (
+              <div className="p-4 border border-outline-variant/40 bg-surface-container-low text-center text-xs text-on-surface-variant font-sans">
+                Imagens exigem uma campanha selecionada.
               </div>
-            ) : null}
+            ) : (
+              <div id="god-field-imageUrl">
+                <ImageField
+                  variant="banner"
+                  campaignId={campaignId}
+                  imageKey={editGodImageState.key}
+                  imageUrl={editGodImageState.url}
+                  onChange={(key, url) => setEditGodImageState({ key, url })}
+                  removalMode="on-save"
+                  originalKey={editGodOriginalKey}
+                  emptyNote={editGodOriginalKey && editGodImageState.key === null ? "A imagem será apagada ao salvar." : undefined}
+                  canRemove={isDmUser}
+                  removeActor="owner"
+                  onBusyChange={setEditGodImageBusy}
+                  label="Imagem da Deidade"
+                  disabled={createLoreMutation.isPending || updateLoreMutation.isPending}
+                />
+                {editGodFieldErrors.imageUrl && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editGodFieldErrors.imageUrl}</p>
+                )}
+              </div>
+            )}
 
-            <div>
+            <div id="god-field-title">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Nome
+                Nome *
               </label>
               <div className="w-full">
-              <input
+                <input
                   type="text"
                   required
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   value={editGodName}
                   onChange={(e) => setEditGodName(e.target.value)}
                   placeholder="Nome da deidade"
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
+                  className={`w-full bg-surface-container border ${editGodFieldErrors.title ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGodName.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                 />
-              {editGodName.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
-                </div>
-              )}
-            </div>
+                {editGodFieldErrors.title && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editGodFieldErrors.title}</p>
+                )}
+                {editGodName.length >= TEXT_LIMITS.SHORT && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -2315,20 +2511,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   Subtítulo
                 </label>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editGodTitle}
                     onChange={(e) => setEditGodTitle(e.target.value)}
                     placeholder="Ex: A Deusa da Luz Divina"
-                    className="`${editGodTitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGodTitle.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                   />
-              {editGodTitle.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editGodTitle.length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
 
               <div>
@@ -2336,71 +2532,45 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   Alinhamento
                 </label>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editGodAlignment}
                     onChange={(e) => setEditGodAlignment(e.target.value)}
                     placeholder="Ex: Leal e Bom"
-                    className="`${editGodAlignment.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGodAlignment.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                   />
-              {editGodAlignment.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editGodAlignment.length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
             </div>
 
-            {/* God Image Field */}
-            <div>
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Imagem da Deidade (URL ou Upload)
-              </label>
-              <div className="flex gap-2 items-center">
-                <input
-                  type="text"
-                  placeholder="https://... ou faça upload"
-                  value={editGodImage.startsWith('data:image') ? '[Imagem carregada via upload]' : editGodImage}
-                  onChange={(e) => setEditGodImage(e.target.value)}
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
-                />
-                <label className="px-3 py-2.5 bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-xs font-sans font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-primary" />
-                  <span>Upload</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleGenericFileUpload(file, setEditGodImage);
-                    }}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div>
+            <div id="god-field-description">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
                 Descrição
               </label>
               <div className="w-full">
-              <textarea
+                <textarea
                   rows={3}
-                  maxLength={300}
+                  maxLength={TEXT_LIMITS.DESCRIPTION}
                   value={editGodDescription}
                   onChange={(e) => setEditGodDescription(e.target.value)}
                   placeholder="História e detalhes da divindade..."
-                  className="`${editGodDescription.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar`"
+                  className={`w-full bg-surface-container border ${editGodFieldErrors.description ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar ${editGodDescription.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                 />
-              {editGodDescription.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
-                </div>
-              )}
-            </div>
+                {editGodFieldErrors.description && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editGodFieldErrors.description}</p>
+                )}
+                {editGodDescription.length >= TEXT_LIMITS.DESCRIPTION && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div>
@@ -2413,20 +2583,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                 </span>
               </div>
               <div className="w-full">
-              <input
+                <input
                   type="text"
-                  maxLength={300}
+                  maxLength={TEXT_LIMITS.DESCRIPTION}
                   value={editGodDomains}
                   onChange={(e) => setEditGodDomains(e.target.value)}
                   placeholder="Luz, Ordem, Justiça..."
-                  className="`${editGodDomains.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                  className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGodDomains.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                 />
-              {editGodDomains.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
-                </div>
-              )}
-            </div>
+                {editGodDomains.length >= TEXT_LIMITS.DESCRIPTION && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                  </div>
+                )}
+              </div>
               {editGodDomains.trim() && (
                 <div className="flex flex-wrap gap-1 mt-2">
                   {editGodDomains
@@ -2447,20 +2617,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                 Simbologia
               </label>
               <div className="w-full">
-              <input
+                <input
                   type="text"
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   value={editGodSymbol}
                   onChange={(e) => setEditGodSymbol(e.target.value)}
                   placeholder="Ex: Bigorna Prateada sob Martelo de Fogo"
-                  className="`${editGodSymbol.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                  className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGodSymbol.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                 />
-              {editGodSymbol.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
-                </div>
-              )}
-            </div>
+                {editGodSymbol.length >= TEXT_LIMITS.SHORT && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div>
@@ -2468,20 +2638,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                 Cultos
               </label>
               <div className="w-full">
-              <input
+                <input
                   type="text"
-                  maxLength={300}
+                  maxLength={TEXT_LIMITS.DESCRIPTION}
                   value={editGodWorshippers}
                   onChange={(e) => setEditGodWorshippers(e.target.value)}
                   placeholder="Ex: Anões Paladinos, Clérigos da Ordem Orichalcum"
-                  className="`${editGodWorshippers.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                  className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGodWorshippers.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                 />
-              {editGodWorshippers.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
-                </div>
-              )}
-            </div>
+                {editGodWorshippers.length >= TEXT_LIMITS.DESCRIPTION && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -2505,8 +2675,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       <Modal
         isOpen={!!selectedFaction}
         onClose={() => {
-          discardPendingUpload(setEditFactionImage);
+          if (editFactionImageBusy) return;
+          discardPendingFactionImage();
           setSelectedFaction(null);
+          setEditFactionFieldErrors({});
         }}
         title={
           isDmUser
@@ -2526,12 +2698,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   onClick={() => setShowDeleteFactionConfirm(true)}
                   label="Remover"
                   variant="danger-ghost"
+                  disabled={editFactionImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
                 />
               )}
               <SaveButton
                 type="submit"
-                label="Salvar"
+                label={createLoreMutation.isPending || updateLoreMutation.isPending ? 'Salvando...' : 'Salvar'}
                 variant="primary-ghost"
+                disabled={editFactionImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
               />
             </div>
           ) : null
@@ -2603,65 +2777,55 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
         {selectedFaction && isDmUser && (
           <div className="space-y-4 text-xs font-sans">
-            {(editFactionImage?.trim() || selectedFaction.image?.trim()) ? (
-              <div className="w-full bg-black/95 flex items-center justify-center p-2 overflow-hidden relative rounded-none border border-outline-variant/40 max-h-[36vh]">
-                <ImageWithFallback
-                  src={editFactionImage.trim() || selectedFaction.image}
-                  alt={editFactionName || 'Prévia da Facção'}
-                  className="max-w-full max-h-[32vh] object-contain mx-auto select-none"
-                  referrerPolicy="no-referrer"
-                />
+            {!campaignId ? (
+              <div className="p-4 border border-outline-variant/40 bg-surface-container-low text-center text-xs text-on-surface-variant font-sans">
+                Imagens exigem uma campanha selecionada.
               </div>
-            ) : null}
+            ) : (
+              <div id="faction-field-imageUrl">
+                <ImageField
+                  variant="banner"
+                  campaignId={campaignId}
+                  imageKey={editFactionImageState.key}
+                  imageUrl={editFactionImageState.url}
+                  onChange={(key, url) => setEditFactionImageState({ key, url })}
+                  removalMode="on-save"
+                  originalKey={editFactionOriginalKey}
+                  emptyNote={editFactionOriginalKey && editFactionImageState.key === null ? "A imagem será apagada ao salvar." : undefined}
+                  canRemove={isDmUser}
+                  removeActor="owner"
+                  onBusyChange={setEditFactionImageBusy}
+                  label="Brasão / Imagem da Facção"
+                  disabled={createLoreMutation.isPending || updateLoreMutation.isPending}
+                />
+                {editFactionFieldErrors.imageUrl && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editFactionFieldErrors.imageUrl}</p>
+                )}
+              </div>
+            )}
 
-            <div>
+            <div id="faction-field-title">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Nome da Facção
+                Nome da Facção *
               </label>
               <div className="w-full">
-              <input
+                <input
                   type="text"
                   required
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   value={editFactionName}
                   onChange={(e) => setEditFactionName(e.target.value)}
                   placeholder="Nome da facção"
-                  className={`${editFactionName.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
+                  className={`w-full bg-surface-container border ${editFactionFieldErrors.title ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editFactionName.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                 />
-              {editFactionName.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
-                </div>
-              )}
-            </div>
-            </div>
-
-            {/* Faction Image Field */}
-            <div>
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Brasão / Imagem da Facção (URL ou Upload)
-              </label>
-              <div className="flex gap-2 items-center">
-                <input
-                  type="text"
-                  placeholder="https://... ou faça upload"
-                  value={editFactionImage.startsWith('data:image') ? '[Imagem carregada via upload]' : editFactionImage}
-                  onChange={(e) => setEditFactionImage(e.target.value)}
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
-                />
-                <label className="px-3 py-2.5 bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-xs font-sans font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-primary" />
-                  <span>Upload</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleGenericFileUpload(file, setEditFactionImage);
-                    }}
-                    className="hidden"
-                  />
-                </label>
+                {editFactionFieldErrors.title && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editFactionFieldErrors.title}</p>
+                )}
+                {editFactionName.length >= TEXT_LIMITS.SHORT && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -2671,20 +2835,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   Líder Supremo
                 </label>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editFactionLeader}
                     onChange={(e) => setEditFactionLeader(e.target.value)}
                     placeholder="Ex: Alto Inquisidor Vane"
-                    className="`${editFactionLeader.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editFactionLeader.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                   />
-              {editFactionLeader.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editFactionLeader.length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
 
               <div>
@@ -2692,42 +2856,45 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   Sede / Quartel
                 </label>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editFactionHeadquarters}
                     onChange={(e) => setEditFactionHeadquarters(e.target.value)}
                     placeholder="Ex: Catedral Solar de Aethelgard"
-                    className="`${editFactionHeadquarters.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editFactionHeadquarters.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                   />
-              {editFactionHeadquarters.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editFactionHeadquarters.length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
             </div>
 
-            <div>
+            <div id="faction-field-description">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
                 Descrição
               </label>
               <div className="w-full">
-              <textarea
+                <textarea
                   rows={3}
-                  maxLength={300}
+                  maxLength={TEXT_LIMITS.DESCRIPTION}
                   value={editFactionDescription}
                   onChange={(e) => setEditFactionDescription(e.target.value)}
                   placeholder="História, objetivos e atuação da facção..."
-                  className="`${editFactionDescription.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar`"
+                  className={`w-full bg-surface-container border ${editFactionFieldErrors.description ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar ${editFactionDescription.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                 />
-              {editFactionDescription.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
-                </div>
-              )}
-            </div>
+                {editFactionFieldErrors.description && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editFactionFieldErrors.description}</p>
+                )}
+                {editFactionDescription.length >= TEXT_LIMITS.DESCRIPTION && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -2741,20 +2908,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   </span>
                 </div>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={300}
+                    maxLength={TEXT_LIMITS.DESCRIPTION}
                     value={editFactionAllies}
                     onChange={(e) => setEditFactionAllies(e.target.value)}
                     placeholder="Ex: Guarda Imperial, Ordem dos Clérigos"
-                    className="`${editFactionAllies.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editFactionAllies.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                   />
-              {editFactionAllies.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
+                  {editFactionAllies.length >= TEXT_LIMITS.DESCRIPTION && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
 
               <div>
@@ -2767,20 +2934,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   </span>
                 </div>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={300}
+                    maxLength={TEXT_LIMITS.DESCRIPTION}
                     value={editFactionEnemies}
                     onChange={(e) => setEditFactionEnemies(e.target.value)}
                     placeholder="Ex: Culto da Serpente, Aliança dos Renegados"
-                    className="`${editFactionEnemies.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editFactionEnemies.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                   />
-              {editFactionEnemies.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
+                  {editFactionEnemies.length >= TEXT_LIMITS.DESCRIPTION && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
             </div>
           </div>
@@ -2805,8 +2972,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       <Modal
         isOpen={!!selectedGeo}
         onClose={() => {
-          discardPendingUpload(setEditGeoImage);
+          if (editGeoImageBusy) return;
+          discardPendingGeoImage();
           setSelectedGeo(null);
+          setEditGeoFieldErrors({});
         }}
         title={
           isDmUser
@@ -2826,12 +2995,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   onClick={() => setShowDeleteGeoConfirm(true)}
                   label="Remover"
                   variant="danger-ghost"
+                  disabled={editGeoImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
                 />
               )}
               <SaveButton
                 type="submit"
-                label="Salvar"
+                label={createLoreMutation.isPending || updateLoreMutation.isPending ? 'Salvando...' : 'Salvar'}
                 variant="primary-ghost"
+                disabled={editGeoImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
               />
             </div>
           ) : null
@@ -2881,38 +3052,57 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
         {selectedGeo && isDmUser && (
           <div className="space-y-4 text-xs font-sans">
-            {(editGeoImage?.trim() || selectedGeo.image?.trim()) ? (
-              <div className="w-full bg-black/95 flex items-center justify-center p-2 overflow-hidden relative rounded-none border border-outline-variant/40 max-h-[36vh]">
-                <ImageWithFallback
-                  src={editGeoImage.trim() || selectedGeo.image}
-                  alt={editGeoName || 'Prévia do Local'}
-                  className="max-w-full max-h-[32vh] object-contain mx-auto select-none"
-                  referrerPolicy="no-referrer"
-                />
+            {!campaignId ? (
+              <div className="p-4 border border-outline-variant/40 bg-surface-container-low text-center text-xs text-on-surface-variant font-sans">
+                Imagens exigem uma campanha selecionada.
               </div>
-            ) : null}
+            ) : (
+              <div id="geo-field-imageUrl">
+                <ImageField
+                  variant="banner"
+                  campaignId={campaignId}
+                  imageKey={editGeoImageState.key}
+                  imageUrl={editGeoImageState.url}
+                  onChange={(key, url) => setEditGeoImageState({ key, url })}
+                  removalMode="on-save"
+                  originalKey={editGeoOriginalKey}
+                  emptyNote={editGeoOriginalKey && editGeoImageState.key === null ? "A imagem será apagada ao salvar." : undefined}
+                  canRemove={isDmUser}
+                  removeActor="owner"
+                  onBusyChange={setEditGeoImageBusy}
+                  label="Ilustração / Foto do Local"
+                  disabled={createLoreMutation.isPending || updateLoreMutation.isPending}
+                />
+                {editGeoFieldErrors.imageUrl && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editGeoFieldErrors.imageUrl}</p>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
+              <div id="geo-field-title">
                 <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                  Nome do Local
+                  Nome do Local *
                 </label>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
                     required
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editGeoName}
                     onChange={(e) => setEditGeoName(e.target.value)}
                     placeholder="Ex: Vale dos Sussurros"
-                    className={`${editGeoName.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
+                    className={`w-full bg-surface-container border ${editGeoFieldErrors.title ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGeoName.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                   />
-              {editGeoName.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editGeoFieldErrors.title && (
+                    <p role="alert" className="text-micro font-medium text-error mt-1">{editGeoFieldErrors.title}</p>
+                  )}
+                  {editGeoName.length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
 
               <div>
@@ -2920,71 +3110,45 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   Região / Continente
                 </label>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editGeoRegion}
                     onChange={(e) => setEditGeoRegion(e.target.value)}
                     placeholder="Ex: Fronteira Leste"
-                    className={`${editGeoRegion.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGeoRegion.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                   />
-              {editGeoRegion.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editGeoRegion.length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
             </div>
 
-            {/* Geo Image Field */}
-            <div>
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Ilustração / Foto do Local (URL ou Upload)
-              </label>
-              <div className="flex gap-2 items-center">
-                <input
-                  type="text"
-                  placeholder="https://... ou faça upload"
-                  value={editGeoImage.startsWith('data:image') ? '[Imagem carregada via upload]' : editGeoImage}
-                  onChange={(e) => setEditGeoImage(e.target.value)}
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
-                />
-                <label className="px-3 py-2.5 bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-xs font-sans font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-primary" />
-                  <span>Upload</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleGenericFileUpload(file, setEditGeoImage);
-                    }}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div>
+            <div id="geo-field-description">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
                 Descrição
               </label>
               <div className="w-full">
-              <textarea
+                <textarea
                   rows={3}
-                  maxLength={300}
+                  maxLength={TEXT_LIMITS.DESCRIPTION}
                   value={editGeoDescription}
                   onChange={(e) => setEditGeoDescription(e.target.value)}
                   placeholder="Geografia, vegetação, construções e história..."
-                  className="`${editGeoDescription.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar`"
+                  className={`w-full bg-surface-container border ${editGeoFieldErrors.description ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar ${editGeoDescription.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                 />
-              {editGeoDescription.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
-                </div>
-              )}
-            </div>
+                {editGeoFieldErrors.description && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editGeoFieldErrors.description}</p>
+                )}
+                {editGeoDescription.length >= TEXT_LIMITS.DESCRIPTION && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -2993,20 +3157,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   Clima Dominante
                 </label>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editGeoClimate}
                     onChange={(e) => setEditGeoClimate(e.target.value)}
                     placeholder="Ex: Frio e Nevoeiro Constante"
-                    className="`${editGeoClimate.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGeoClimate.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                   />
-              {editGeoClimate.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editGeoClimate.length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
 
               <div>
@@ -3014,20 +3178,20 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   População Estimada
                 </label>
                 <div className="w-full">
-              <input
+                  <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editGeoPopulation}
                     onChange={(e) => setEditGeoPopulation(e.target.value)}
                     placeholder="Ex: ~12.000 habitantes"
-                    className="`${editGeoPopulation.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
+                    className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editGeoPopulation.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                   />
-              {editGeoPopulation.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editGeoPopulation.length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
               </div>
             </div>
           </div>
@@ -3052,8 +3216,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       <Modal
         isOpen={!!selectedMap}
         onClose={() => {
-          discardPendingUpload(setEditMapUrl);
+          if (editMapImageBusy) return;
+          discardPendingMapImage();
           setSelectedMap(null);
+          setEditMapFieldErrors({});
         }}
         hideHeader={!isDmUser}
         title={
@@ -3096,12 +3262,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                     onClick={() => setShowDeleteMapConfirm(true)}
                     label="Remover"
                     variant="danger-ghost"
+                    disabled={editMapImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
                   />
                 )}
                 <SaveButton
                   type="submit"
-                  label="Salvar"
+                  label={createLoreMutation.isPending || updateLoreMutation.isPending ? "Salvando..." : "Salvar"}
                   variant="primary-ghost"
+                  disabled={editMapImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
                 />
               </div>
             )
@@ -3121,90 +3289,81 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
 
         {selectedMap && isDmUser && (
           <div className="space-y-4 text-xs font-sans">
-            {(editMapUrl.trim() || selectedMap.url?.trim()) && (
-              <div className="w-full bg-black/95 flex items-center justify-center p-2 overflow-hidden relative rounded-none border border-outline-variant/40 max-h-[44vh]">
-                <ImageWithFallback
-                  src={editMapUrl.trim() || selectedMap.url}
-                  alt={editMapTitle || 'Prévia do Mapa'}
-                  className="max-w-full max-h-[40vh] object-contain mx-auto select-none"
-                  referrerPolicy="no-referrer"
+            {!campaignId ? (
+              <div className="p-4 border border-outline-variant/40 bg-surface-container-low text-center text-xs text-on-surface-variant font-sans">
+                Imagens exigem uma campanha selecionada.
+              </div>
+            ) : (
+              <div id="map-field-imageUrl">
+                <ImageField
+                  variant="banner"
+                  campaignId={campaignId}
+                  imageKey={editMapImageState.key}
+                  imageUrl={editMapImageState.url}
+                  onChange={(key, url) => setEditMapImageState({ key, url })}
+                  removalMode="on-save"
+                  originalKey={editMapOriginalKey}
+                  emptyNote={editMapOriginalKey && editMapImageState.key === null ? "A imagem será apagada ao salvar." : undefined}
+                  canRemove={isDmUser}
+                  removeActor="owner"
+                  onBusyChange={setEditMapImageBusy}
+                  label="Imagem do Mapa"
+                  disabled={createLoreMutation.isPending || updateLoreMutation.isPending}
                 />
+                {editMapFieldErrors.imageUrl && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editMapFieldErrors.imageUrl}</p>
+                )}
               </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <div>
-                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                  Título do Mapa
-                </label>
-                <div className="w-full">
-              <input
-                    type="text"
-                    required
-                    maxLength={50}
-                    value={editMapTitle}
-                    onChange={(e) => setEditMapTitle(e.target.value)}
-                    placeholder="Ex: Mapa do Vale Prateado"
-                    className={`w-full bg-surface-container border border-outline-variant text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editMapTitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'}`}
-                  />
-                  {editMapTitle.length >= 50 && (
-                    <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                      Limite atingido (50)
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Map Image Field */}
-              <div>
-                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                  Imagem do Mapa (URL ou Upload)
-                </label>
-                <div className="flex gap-2 items-center">
-                  <input
-                    type="text"
-                    placeholder="https://... ou faça upload"
-                    value={editMapUrl.startsWith('data:image') ? '[Imagem carregada via upload]' : editMapUrl}
-                    onChange={(e) => setEditMapUrl(e.target.value)}
-                    className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
-                  />
-                  <label className="px-3 py-2.5 bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-xs font-sans font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0 flex items-center gap-1.5">
-                    <Upload className="w-3.5 h-3.5 text-primary" />
-                    <span>Upload</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        if (file) handleGenericFileUpload(file, setEditMapUrl);
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+            <div id="map-field-title">
+              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
+                Título do Mapa *
+              </label>
+              <div className="w-full">
+                <input
+                  type="text"
+                  required
+                  maxLength={TEXT_LIMITS.SHORT}
+                  value={editMapTitle}
+                  onChange={(e) => setEditMapTitle(e.target.value)}
+                  placeholder="Ex: Mapa do Vale Prateado"
+                  className={`w-full bg-surface-container border ${editMapFieldErrors.title ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editMapTitle.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
+                />
+                {editMapFieldErrors.title && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editMapFieldErrors.title}</p>
+                )}
+                {editMapTitle.length >= TEXT_LIMITS.SHORT && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                  </div>
+                )}
               </div>
             </div>
 
-            <div>
+            <div id="map-field-description">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
                 Descrição do Mapa
               </label>
               <div className="w-full">
-              <textarea
+                <textarea
                   ref={mapDescRef}
-                  rows={1}
-                  maxLength={300}
+                  rows={2}
+                  maxLength={TEXT_LIMITS.DESCRIPTION}
                   value={editMapDescription}
                   onChange={(e) => setEditMapDescription(e.target.value)}
                   placeholder="Detalhes geográficos, rotas ou pontos marcantes..."
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar min-h-[38px] max-h-[80px] overflow-y-auto"
+                  className={`w-full bg-surface-container border ${editMapFieldErrors.description ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar min-h-[38px] max-h-[80px] overflow-y-auto ${editMapDescription.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                 />
-              {editMapDescription.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
-                </div>
-              )}
-            </div>
+                {editMapFieldErrors.description && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{editMapFieldErrors.description}</p>
+                )}
+                {editMapDescription.length >= TEXT_LIMITS.DESCRIPTION && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -3380,7 +3539,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   )}
                 </div>
 
-                {isDmUser && item.sourceType === 'photo' && (
+                {isDmUser && (item.sourceType === 'gallery' || item.sourceType === 'local') && (
                   <button
                     type="button"
                     onClick={(e) => {
@@ -3423,128 +3582,106 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       <Modal
         isOpen={showAddPhotoModal}
         onClose={() => {
-          discardPendingUpload(setNewPhotoUrl);
+          if (photoImageBusy) return;
+          discardPendingPhotoImage();
           setShowAddPhotoModal(false);
+          setPhotoFieldErrors({});
+          setNewPhotoTitle('');
+          setNewPhotoDesc('');
+          setPhotoImageState({ key: null, url: null });
         }}
         title="Adicionar Imagem"
         icon={<ImageIcon className="w-5 h-5 text-primary" />}
         maxWidth="max-w-lg"
-        onSubmit={handleAddPhoto}
+        onSubmit={campaignId ? handleAddPhoto : undefined}
         footer={
-          <div className="flex justify-end gap-3 w-full">
-            <SaveButton
-              type="submit"
-              label={isUploadingPhoto ? 'Enviando...' : 'Salvar'}
-              variant="primary-ghost"
-              disabled={isUploadingPhoto || !newPhotoUrl.trim() || newPhotoDesc.length > 300}
-            />
-          </div>
+          !campaignId ? undefined : (
+            <div className="flex justify-end gap-3 w-full">
+              <SaveButton
+                type="submit"
+                label={createLoreMutation.isPending ? 'Salvando...' : 'Salvar'}
+                variant="primary-ghost"
+                disabled={photoImageBusy || createLoreMutation.isPending || !photoImageState.key || newPhotoDesc.length > TEXT_LIMITS.DESCRIPTION}
+              />
+            </div>
+          )
         }
       >
-        <div className="space-y-4 text-xs font-sans">
-          <div>
-            <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
-              Imagem (Upload ou Link) *
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                placeholder="Cole o link da imagem (https://...) ou faça upload"
-                value={newPhotoUrl.startsWith('data:image') ? '[Imagem carregada via upload]' : newPhotoUrl}
-                onChange={(e) => setNewPhotoUrl(e.target.value)}
-                className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
+        {!campaignId ? (
+          <div className="p-6 border border-outline-variant/40 bg-surface-container-low text-center text-xs text-on-surface-variant font-sans">
+            Imagens exigem uma campanha selecionada.
+          </div>
+        ) : (
+          <div className="space-y-4 text-xs font-sans">
+            <div id="photo-field-imageUrl">
+              <ImageField
+                variant="banner"
+                campaignId={campaignId}
+                imageKey={photoImageState.key}
+                imageUrl={photoImageState.url}
+                onChange={(key, url) => setPhotoImageState({ key, url })}
+                canRemove={false}
+                removeActor="owner"
+                onBusyChange={setPhotoImageBusy}
+                label="Imagem *"
+                disabled={createLoreMutation.isPending}
               />
-              <label className="bg-surface-container border border-outline-variant hover:border-primary text-on-surface-variant hover:text-on-surface px-3.5 py-2.5 flex items-center gap-1.5 cursor-pointer text-xs font-bold uppercase shrink-0">
-                <Upload className="w-4 h-4 text-primary" />
-                <span>{isUploadingPhoto ? 'Enviando...' : 'Upload'}</span>
+              {photoFieldErrors.imageUrl && (
+                <p role="alert" className="text-micro font-medium text-error mt-1">{photoFieldErrors.imageUrl}</p>
+              )}
+            </div>
+
+            <div id="photo-field-title">
+              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
+                Título
+              </label>
+              <div className="w-full">
                 <input
-                  type="file"
-                  accept="image/*"
-                  disabled={isUploadingPhoto}
-                  onChange={async (e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      setIsUploadingPhoto(true);
-                      try {
-                        await handleGenericFileUpload(file, setNewPhotoUrl);
-                      } finally {
-                        setIsUploadingPhoto(false);
-                        e.target.value = '';
-                      }
-                    }
-                  }}
-                  className="hidden"
+                  type="text"
+                  maxLength={TEXT_LIMITS.SHORT}
+                  placeholder="Digite o título..."
+                  value={newPhotoTitle}
+                  onChange={(e) => setNewPhotoTitle(e.target.value)}
+                  className={`w-full bg-surface-container border ${photoFieldErrors.title ? 'border-error' : 'border-outline-variant'} text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${newPhotoTitle.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
                 />
-              </label>
-            </div>
-            {newPhotoUrl && (
-              <div className="mt-2 h-44 w-full bg-black/60 border border-outline-variant/40 overflow-hidden flex items-center justify-center relative p-1 group">
-                <ImageWithFallback
-                  src={newPhotoUrl}
-                  alt="Pré-visualização"
-                  className="h-full object-contain"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    discardPendingUpload(setNewPhotoUrl);
-                    setNewPhotoUrl('');
-                  }}
-                  className="absolute top-2 right-2 bg-black/80 hover:bg-red-950 text-white/80 hover:text-red-400 p-1.5 rounded-none text-xs border border-white/20 transition-all cursor-pointer"
-                  title="Remover imagem"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                {photoFieldErrors.title && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{photoFieldErrors.title}</p>
+                )}
+                {newPhotoTitle.length >= TEXT_LIMITS.SHORT && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-
-          <div>
-            <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
-              Título
-            </label>
-            <div className="w-full">
-              <input
-                type="text"
-                maxLength={50}
-                placeholder="Digite o título..."
-                value={newPhotoTitle}
-                onChange={(e) => setNewPhotoTitle(e.target.value)}
-                className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
-              />
-              {newPhotoTitle.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div>
-            <div className="flex justify-between items-center mb-1.5">
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
-                Legenda
-              </label>
-
-            </div>
-            <div className="w-full">
-              <textarea
-                rows={3}
-                maxLength={300}
-                placeholder="Digite a legenda (máx. 300 caracteres)..."
-                value={newPhotoDesc}
-                onChange={(e) => setNewPhotoDesc(e.target.value)}
-                className="`${newPhotoDesc.length >= 300 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar`"
-              />
-              {newPhotoDesc.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
-                </div>
-              )}
             </div>
 
+            <div id="photo-field-description">
+              <div className="flex justify-between items-center mb-1.5">
+                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
+                  Legenda
+                </label>
+              </div>
+              <div className="w-full">
+                <textarea
+                  rows={3}
+                  maxLength={TEXT_LIMITS.DESCRIPTION}
+                  placeholder={`Digite a legenda (máx. ${TEXT_LIMITS.DESCRIPTION} caracteres)...`}
+                  value={newPhotoDesc}
+                  onChange={(e) => setNewPhotoDesc(e.target.value)}
+                  className={`w-full bg-surface-container border ${photoFieldErrors.description ? 'border-error' : 'border-outline-variant'} text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar ${newPhotoDesc.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
+                />
+                {photoFieldErrors.description && (
+                  <p role="alert" className="text-micro font-medium text-error mt-1">{photoFieldErrors.description}</p>
+                )}
+                {newPhotoDesc.length >= TEXT_LIMITS.DESCRIPTION && (
+                  <div className="text-right mt-1 text-micro font-medium text-error">
+                    {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
+        )}
       </Modal>
 
       {/* Campaign Story Modal */}

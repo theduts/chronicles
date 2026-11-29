@@ -9,6 +9,7 @@ export interface CampaignLoreItem {
   title: string;
   description?: string;
   imageUrl?: string;
+  imageKey?: string;
   isVisible: boolean;
   data: Record<string, any>;
   createdAt?: string;
@@ -19,7 +20,8 @@ export interface CampaignLoreCreateInput {
   category: string;
   title: string;
   description?: string;
-  imageUrl?: string;
+  /** Chave de armazenamento gerenciada pelo backend (null remove a imagem). */
+  imageUrl?: string | null;
   isVisible?: boolean;
   data?: Record<string, any>;
 }
@@ -41,7 +43,11 @@ export function useCreateLoreMutation(campaignId?: string) {
   return useMutation({
     mutationFn: async (payload: CampaignLoreCreateInput) => {
       if (!campaignId) throw new Error('ID da campanha ausente');
-      const response = await api.post<CampaignLoreItem>(`/campaigns/${campaignId}/lore`, payload);
+      const response = await api.post<CampaignLoreItem>(
+        `/campaigns/${campaignId}/lore`,
+        payload,
+        { skipGlobalErrorToast: true }
+      );
       return response.data;
     },
     onSuccess: (newItem) => {
@@ -59,7 +65,11 @@ export function useUpdateLoreMutation(campaignId?: string) {
   return useMutation({
     mutationFn: async ({ loreId, payload }: { loreId: string; payload: CampaignLoreCreateInput }) => {
       if (!campaignId) throw new Error('ID da campanha ausente');
-      const response = await api.put<CampaignLoreItem>(`/campaigns/${campaignId}/lore/${loreId}`, payload);
+      const response = await api.put<CampaignLoreItem>(
+        `/campaigns/${campaignId}/lore/${loreId}`,
+        payload,
+        { skipGlobalErrorToast: true }
+      );
       return response.data;
     },
     onSuccess: (updatedItem) => {
