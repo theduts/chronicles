@@ -2,12 +2,18 @@ import React, { useState, useEffect, useMemo } from 'react';
 import PageHeader from './common/PageHeader';
 import { toast } from 'sonner';
 import { motion, AnimatePresence } from 'motion/react';
-import { Search, Plus, Calendar, MapPin, Eye, BookOpen, Clock, Heart, Edit3, Trash2, Upload } from 'lucide-react';
+import { Search, Plus, Calendar, MapPin, Eye, BookOpen, Clock, Heart, Edit3, Trash2 } from 'lucide-react';
 import CustomSelect from './CustomSelect';
 import Modal from './Modal';
 import { AddButton, SaveButton } from './ActionButtons';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import ImageWithFallback from './ImageWithFallback';
+import ImageField from './ImageField';
+import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
+import { uploadKeyToDiscard } from '../utils/imageField';
+import { isAdminUser } from '../utils/roles';
+import { deleteImage, isDefinitiveReject } from '../services/api/upload';
+import { useAppStore } from '../store/useAppStore';
 import { useIsDark, getChronicleFallbackImage } from '../hooks/useIsDark';
 import {
   useChroniclesQuery,
@@ -64,10 +70,10 @@ export interface ChronicleSession {
   desc: string;
   fullText: string;
   image: string;
+  imageKey?: string;
   danger: 'Baixo' | 'Médio' | 'Alto' | 'Extremo';
   majorEvent: string;
 }
-
 
 interface ChroniclesViewProps {
   userRole?: 'player' | 'dm';
@@ -78,6 +84,12 @@ interface ChroniclesViewProps {
 }
 
 export default function ChroniclesView({ userRole = 'player', onNavigateToHistory, onNavigateToCampaigns, campaignId, activeCampaign }: ChroniclesViewProps) {
+  const user = useAppStore((s) => s.user);
+  const isDm = userRole === 'dm';
+  const isAdmin = isAdminUser(user);
+  const canRemove = Boolean(isDm || isAdmin);
+  const removeActor: 'owner' | 'dm-moderation' | 'admin' = isDm ? 'owner' : 'admin';
+
   // Server-state queries & mutations (React Query)
   const { data: dbChronicles = [], isLoading } = useChroniclesQuery(campaignId);
   const createMutation = useCreateChronicleMutation(campaignId);
@@ -97,6 +109,7 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
       desc: c.narrative && c.narrative.length > 200 ? `${c.narrative.slice(0, 197)}...` : c.narrative,
       fullText: c.narrative,
       image: c.illustrationUrl || '',
+      imageKey: c.illustrationKey,
       danger: 'Médio',
       majorEvent: c.mission || 'Relato de aventura'
     }));
@@ -112,13 +125,32 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
   const [newLocation, setNewLocation] = useState('');
   const [newDate, setNewDate] = useState('');
   const [newFullText, setNewFullText] = useState('');
-  const [newImage, setNewImage] = useState('');
+  const [createChronicleImage, setCreateChronicleImage] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [createImageBusy, setCreateImageBusy] = useState(false);
+  const [createFieldErrors, setCreateFieldErrors] = useState<Record<string, string>>({});
   const chronicleFallbackImage = getChronicleFallbackImage(useIsDark());
 
   // Edit/Delete State
   const [isEditing, setIsEditing] = useState(false);
   const [editingData, setEditingData] = useState<Partial<ChronicleSession>>({});
+  const [originalImageKey, setOriginalImageKey] = useState<string | null>(null);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
   const [chronicleToDelete, setChronicleToDelete] = useState<ChronicleSession | null>(null);
+
+  const discardPendingEditImage = () => {
+    const discard = uploadKeyToDiscard(originalImageKey, editingData.imageKey);
+    if (discard) {
+      deleteImage(discard).catch(() => {});
+    }
+  };
+
+  const discardPendingCreateImage = () => {
+    const discard = uploadKeyToDiscard(null, createChronicleImage.key);
+    if (discard) {
+      deleteImage(discard).catch(() => {});
+    }
+  };
 
   const hasChanges = isEditing && selectedChronicle && (
     (editingData.title !== undefined && editingData.title !== selectedChronicle.title) ||
@@ -126,7 +158,8 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
     (editingData.date !== undefined && editingData.date !== selectedChronicle.date) ||
     (editingData.majorEvent !== undefined && editingData.majorEvent !== selectedChronicle.majorEvent) ||
     (editingData.fullText !== undefined && editingData.fullText !== selectedChronicle.fullText) ||
-    (editingData.image !== undefined && editingData.image !== selectedChronicle.image)
+    (editingData.image !== undefined && editingData.image !== selectedChronicle.image) ||
+    (editingData.imageKey !== undefined && editingData.imageKey !== (selectedChronicle.imageKey ?? null))
   );
 
   // Live preview representation (D-02)
@@ -140,44 +173,81 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
       date: editingData.date !== undefined ? editingData.date : selectedChronicle.date,
       majorEvent: editingData.majorEvent !== undefined ? editingData.majorEvent : selectedChronicle.majorEvent,
       fullText: editingData.fullText !== undefined ? editingData.fullText : selectedChronicle.fullText,
-      image: editingData.image !== undefined ? editingData.image : selectedChronicle.image,
+      image: editingData.image !== undefined ? (editingData.image || '') : selectedChronicle.image,
+      imageKey: editingData.imageKey !== undefined ? (editingData.imageKey || undefined) : selectedChronicle.imageKey,
       desc: editingData.fullText && editingData.fullText.length > 200 
         ? `${editingData.fullText.slice(0, 197)}...` 
         : (editingData.fullText || selectedChronicle.desc)
     };
   }, [selectedChronicle, isEditing, editingData]);
 
-  const handleSaveEdit = () => {
-    if (!selectedChronicle || !hasChanges) return;
+  const handleSaveEdit = async () => {
+    if (imageBusy || !selectedChronicle || !hasChanges) return;
     
     const derivedDesc = editingData.fullText && editingData.fullText.length > 200 
       ? `${editingData.fullText.slice(0, 197)}...` 
       : (editingData.fullText || selectedChronicle.desc);
 
     const updatedSessionNumber = selectedChronicle.rawSessionNumber ?? 1;
+    const effectiveImageKey = editingData.imageKey !== undefined
+      ? editingData.imageKey
+      : (selectedChronicle.imageKey ?? null);
 
     if (campaignId) {
-      updateMutation.mutate({
-        chronicleId: selectedChronicle.id,
-        payload: {
-          sessionNumber: updatedSessionNumber,
-          title: (editingData.title ?? selectedChronicle.title ?? '').trim(),
-          location: editingData.location ?? selectedChronicle.location,
-          sessionDate: toIsoDate(editingData.date ?? selectedChronicle.date),
-          mission: editingData.majorEvent ?? selectedChronicle.majorEvent,
-          illustrationUrl: editingData.image ?? selectedChronicle.image,
-          narrative: editingData.fullText ?? selectedChronicle.fullText,
+      try {
+        await updateMutation.mutateAsync({
+          chronicleId: selectedChronicle.id,
+          payload: {
+            sessionNumber: updatedSessionNumber,
+            title: (editingData.title ?? selectedChronicle.title ?? '').trim(),
+            location: editingData.location ?? selectedChronicle.location,
+            sessionDate: toIsoDate(editingData.date ?? selectedChronicle.date),
+            mission: editingData.majorEvent ?? selectedChronicle.majorEvent,
+            illustrationUrl: effectiveImageKey,
+            narrative: editingData.fullText ?? selectedChronicle.fullText,
+          }
+        });
+
+        setSelectedChronicle((prev) => prev ? {
+          ...prev,
+          ...editingData,
+          imageKey: effectiveImageKey ?? undefined,
+          image: editingData.image !== undefined ? (editingData.image || '') : prev.image,
+          desc: derivedDesc
+        } : null);
+        setOriginalImageKey(effectiveImageKey ?? null);
+        setIsEditing(false);
+        setEditingData({});
+        setEditFieldErrors({});
+      } catch (err: any) {
+        console.error('Erro ao atualizar crônica:', err);
+        const data = err?.response?.data;
+        if (data?.errors && typeof data.errors === 'object') {
+          const errors = data.errors as Record<string, string>;
+          setEditFieldErrors(errors);
+          const renderedFields = ['title', 'location', 'sessionDate', 'mission', 'illustrationUrl', 'narrative'];
+          let scrolled = false;
+          for (const field of renderedFields) {
+            if (errors[field]) {
+              const el = document.getElementById(`chronicle-edit-field-${field}`);
+              if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                scrolled = true;
+                break;
+              }
+            }
+          }
+          const errorKeys = Object.keys(errors);
+          const unrenderedKey = errorKeys.find((k) => !renderedFields.includes(k) || !document.getElementById(`chronicle-edit-field-${k}`));
+          if (!scrolled && unrenderedKey) {
+            toast.error(errors[unrenderedKey]);
+          }
+        } else if (data?.detail) {
+          toast.error(data.detail);
+        } else {
+          toast.error('Falha ao salvar crônica. Tente novamente.');
         }
-      }, {
-        onSuccess: () => {
-          setSelectedChronicle(prev => prev ? {
-            ...prev,
-            ...editingData,
-            desc: derivedDesc
-          } : null);
-          setIsEditing(false);
-        }
-      });
+      }
     }
   };
 
@@ -187,8 +257,11 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
         deleteMutation.mutate(chronicleToDelete.id, {
           onSuccess: () => {
             if (selectedChronicle?.id === chronicleToDelete.id) {
+              discardPendingEditImage();
               setSelectedChronicle(null);
               setIsEditing(false);
+              setEditingData({});
+              setEditFieldErrors({});
             }
             setChronicleToDelete(null);
           }
@@ -202,8 +275,68 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
     : 1;
   const autoSessionLabel = `SESSÃO ${toRoman(nextSessionNumber)}`;
 
-  const handleCreateChronicle = (e: React.FormEvent) => {
+  const handleOpenCreateModal = () => {
+    if (!campaignId) {
+      toast.error('Crie uma campanha antes para vincular esta crônica!');
+      return;
+    }
+    discardPendingCreateImage();
+    setNewTitle('');
+    setNewLocation('');
+    setNewDate('');
+    setNewFullText('');
+    setCreateChronicleImage({ key: null, url: null });
+    setCreateFieldErrors({});
+    setShowCreateModal(true);
+  };
+
+  const handleCloseCreateModal = () => {
+    if (createImageBusy) return;
+    discardPendingCreateImage();
+    setShowCreateModal(false);
+    setCreateFieldErrors({});
+  };
+
+  const handleCloseEdit = () => {
+    if (imageBusy) return;
+    discardPendingEditImage();
+    setIsEditing(false);
+    setEditingData({});
+    setEditFieldErrors({});
+  };
+
+  const handleCloseReader = () => {
+    if (imageBusy) return;
+    discardPendingEditImage();
+    setSelectedChronicle(null);
+    setIsEditing(false);
+    setEditingData({});
+    setEditFieldErrors({});
+  };
+
+  const handleToggleEdit = () => {
+    if (isEditing) {
+      if (imageBusy) return;
+      discardPendingEditImage();
+      setIsEditing(false);
+      setEditingData({});
+      setEditFieldErrors({});
+    } else if (selectedChronicle) {
+      discardPendingEditImage();
+      setEditingData({
+        ...selectedChronicle,
+        imageKey: selectedChronicle.imageKey ?? null,
+        image: selectedChronicle.image,
+      });
+      setOriginalImageKey(selectedChronicle.imageKey ?? null);
+      setEditFieldErrors({});
+      setIsEditing(true);
+    }
+  };
+
+  const handleCreateChronicle = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (createImageBusy) return;
     if (!campaignId) {
       toast.error('Crie uma campanha antes para vincular esta crônica!');
       return;
@@ -213,24 +346,55 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
       return;
     }
 
-    if (campaignId) {
-      createMutation.mutate({
+    try {
+      await createMutation.mutateAsync({
         sessionNumber: nextSessionNumber,
         title: newTitle.trim(),
         location: newLocation.toUpperCase(),
         sessionDate: toIsoDate(newDate),
         mission: 'Relato de aventura',
-        illustrationUrl: newImage,
+        illustrationUrl: createChronicleImage.key ?? null,
         narrative: newFullText
-      }, {
-        onSuccess: () => {
-          setShowCreateModal(false);
-          setNewTitle('');
-          setNewLocation('');
-          setNewDate('');
-          setNewFullText('');
-        }
       });
+
+      setShowCreateModal(false);
+      setNewTitle('');
+      setNewLocation('');
+      setNewDate('');
+      setNewFullText('');
+      setCreateChronicleImage({ key: null, url: null });
+      setCreateFieldErrors({});
+    } catch (err: any) {
+      console.error('Erro ao criar crônica:', err);
+      if (isDefinitiveReject(err)) {
+        discardPendingCreateImage();
+      }
+      const data = err?.response?.data;
+      if (data?.errors && typeof data.errors === 'object') {
+        const errors = data.errors as Record<string, string>;
+        setCreateFieldErrors(errors);
+        const renderedFields = ['title', 'location', 'sessionDate', 'mission', 'illustrationUrl', 'narrative'];
+        let scrolled = false;
+        for (const field of renderedFields) {
+          if (errors[field]) {
+            const el = document.getElementById(`chronicle-create-field-${field}`);
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              scrolled = true;
+              break;
+            }
+          }
+        }
+        const errorKeys = Object.keys(errors);
+        const unrenderedKey = errorKeys.find((k) => !renderedFields.includes(k) || !document.getElementById(`chronicle-create-field-${k}`));
+        if (!scrolled && unrenderedKey) {
+          toast.error(errors[unrenderedKey]);
+        }
+      } else if (data?.detail) {
+        toast.error(data.detail);
+      } else {
+        toast.error('Falha ao criar crônica. Tente novamente.');
+      }
     }
   };
 
@@ -266,13 +430,7 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
           userRole === 'dm' && (
             <div className="hidden md:block">
               <AddButton
-                onClick={() => {
-                  if (!campaignId) {
-                    toast.error('Crie uma campanha antes para vincular esta crônica!');
-                    return;
-                  }
-                  setShowCreateModal(true);
-                }}
+                onClick={handleOpenCreateModal}
                 label="Registrar Crônica"
               />
             </div>
@@ -284,13 +442,7 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
       {userRole === 'dm' && (
         <button
           type="button"
-          onClick={() => {
-            if (!campaignId) {
-              toast.error('Crie uma campanha antes para vincular esta crônica!');
-              return;
-            }
-            setShowCreateModal(true);
-          }}
+          onClick={handleOpenCreateModal}
           className="md:hidden fixed bottom-6 right-6 w-14 h-14 bg-primary text-on-primary rounded-full hover:bg-primary-container hover:text-on-primary-container transition-all flex items-center justify-center shadow-2xl border border-primary/50 z-40 cursor-pointer"
           title="Registrar Crônica"
           aria-label="Registrar Crônica"
@@ -359,14 +511,14 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
           <Search className="w-4 h-4 text-on-surface-variant/70 mr-2.5 shrink-0" />
           <input
             type="text"
-            maxLength={50}
+            maxLength={TEXT_LIMITS.SHORT}
             placeholder="Pesquisar crônicas por título, local, relatos, segredos..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="bg-transparent border-none outline-none text-xs w-full text-on-surface placeholder:text-on-surface-variant/70 dark:placeholder:text-on-surface-variant/40 font-sans min-w-0 pr-12"
           />
-          <div className={`absolute right-8 text-micro font-mono ${search.length >= 50 ? 'text-red-500' : 'text-on-surface-variant/50'}`}>
-            {search.length}/50
+          <div className={`absolute right-8 text-micro font-mono ${search.length >= TEXT_LIMITS.SHORT ? 'text-red-500' : 'text-on-surface-variant/50'}`}>
+            {search.length}/{TEXT_LIMITS.SHORT}
           </div>
           {search && (
             <button
@@ -413,7 +565,14 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
             return (
               <div
                 key={chronicle.id}
-                onClick={() => setSelectedChronicle(chronicle)}
+                onClick={() => {
+                  if (imageBusy) return;
+                  discardPendingEditImage();
+                  setSelectedChronicle(chronicle);
+                  setIsEditing(false);
+                  setEditingData({});
+                  setEditFieldErrors({});
+                }}
                 className="group relative bg-surface-container border border-outline-variant hover:border-primary/60 transition-all duration-300 flex flex-col justify-between parchment-texture shadow-2xl overflow-hidden cursor-pointer h-auto min-h-[400px] sm:h-[440px]"
               >
                 {/* Banner Thumbnail Treatment */}
@@ -492,10 +651,7 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 bg-black/90 z-[999] flex items-center justify-center p-4 backdrop-blur-sm"
-            onClick={() => {
-              setSelectedChronicle(null);
-              setIsEditing(false);
-            }}
+            onClick={handleCloseReader}
           >
             {/* Desktop Sliding Drawer for Live Preview Editing (D-02) */}
             {isEditing && (
@@ -518,7 +674,7 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                   </div>
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => setIsEditing(false)}
+                      onClick={handleCloseEdit}
                       className="text-on-surface-variant hover:text-on-surface px-2.5 py-1 text-xs uppercase font-mono cursor-pointer"
                       title="Cancelar"
                     >
@@ -526,9 +682,9 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                     </button>
                     <button
                       onClick={handleSaveEdit}
-                      disabled={!hasChanges || updateMutation.isPending}
+                      disabled={!hasChanges || updateMutation.isPending || imageBusy}
                       className={`px-3 py-1.5 text-xs font-mono font-bold tracking-wider flex items-center gap-1.5 transition-all cursor-pointer ${
-                        !hasChanges 
+                        !hasChanges || updateMutation.isPending || imageBusy
                           ? 'bg-primary/20 text-on-surface-variant/40 cursor-not-allowed' 
                           : 'bg-primary text-on-primary hover:bg-primary/90 shadow'
                       }`}
@@ -554,135 +710,236 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                 </div>
 
                 {/* Title */}
-                <div>
+                <div id="chronicle-edit-field-title">
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-micro font-mono text-on-surface-variant font-bold uppercase tracking-wider">
                       Título da Sessão *
                     </label>
-                    <span className={`text-micro font-mono ${String(editingData.title ?? displayChronicle.title ?? '').length >= 50 ? 'text-red-500' : 'text-on-surface-variant/60'}`}>
-                      {String(editingData.title ?? displayChronicle.title ?? '').length}/50
+                    <span className={`text-micro font-mono ${String(editingData.title ?? displayChronicle.title ?? '').length >= TEXT_LIMITS.SHORT ? 'text-red-500' : 'text-on-surface-variant/60'}`}>
+                      {String(editingData.title ?? displayChronicle.title ?? '').length}/{TEXT_LIMITS.SHORT}
                     </span>
                   </div>
                   <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editingData.title ?? displayChronicle.title ?? ''}
-                    onChange={(e) => setEditingData(prev => ({ ...prev, title: e.target.value }))}
+                    onChange={(e) => {
+                      setEditingData(prev => ({ ...prev, title: e.target.value }));
+                      if (editFieldErrors.title) {
+                        setEditFieldErrors(prev => {
+                          const next = { ...prev };
+                          delete next.title;
+                          return next;
+                        });
+                      }
+                    }}
                     placeholder="Título da Sessão"
-                    className="w-full bg-surface-container-low border border-outline-variant/40 text-on-surface text-sm px-3 py-2 focus:border-primary focus:outline-none"
+                    className={`w-full bg-surface-container-low border ${editFieldErrors.title ? 'border-error' : 'border-outline-variant/40'} text-on-surface text-sm px-3 py-2 focus:border-primary focus:outline-none`}
                   />
+                  {String(editingData.title ?? displayChronicle.title ?? '').length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
+                  {editFieldErrors.title && (
+                    <p role="alert" className="text-xs text-error mt-1 break-words">
+                      {editFieldErrors.title}
+                    </p>
+                  )}
                 </div>
 
                 {/* Location and Date */}
                 <div className="grid grid-cols-2 gap-3">
-                  <div>
+                  <div id="chronicle-edit-field-location">
                     <div className="flex justify-between items-center mb-1">
                       <label className="text-micro font-mono text-on-surface-variant font-bold uppercase tracking-wider">
                         Localização
                       </label>
-                      <span className={`text-micro font-mono ${String(editingData.location ?? displayChronicle.location ?? '').length >= 50 ? 'text-red-500' : 'text-on-surface-variant/60'}`}>
-                        {String(editingData.location ?? displayChronicle.location ?? '').length}/50
+                      <span className={`text-micro font-mono ${String(editingData.location ?? displayChronicle.location ?? '').length >= TEXT_LIMITS.SHORT ? 'text-red-500' : 'text-on-surface-variant/60'}`}>
+                        {String(editingData.location ?? displayChronicle.location ?? '').length}/{TEXT_LIMITS.SHORT}
                       </span>
                     </div>
                     <input
                       type="text"
-                      maxLength={50}
+                      maxLength={TEXT_LIMITS.SHORT}
                       value={editingData.location ?? displayChronicle.location ?? ''}
-                      onChange={(e) => setEditingData(prev => ({ ...prev, location: e.target.value }))}
+                      onChange={(e) => {
+                        setEditingData(prev => ({ ...prev, location: e.target.value }));
+                        if (editFieldErrors.location) {
+                          setEditFieldErrors(prev => {
+                            const next = { ...prev };
+                            delete next.location;
+                            return next;
+                          });
+                        }
+                      }}
                       placeholder="LOCALIZAÇÃO"
-                      className="w-full bg-surface-container-low border border-outline-variant/40 text-on-surface text-xs px-3 py-2 focus:border-primary focus:outline-none uppercase"
+                      className={`w-full bg-surface-container-low border ${editFieldErrors.location ? 'border-error' : 'border-outline-variant/40'} text-on-surface text-xs px-3 py-2 focus:border-primary focus:outline-none uppercase`}
                     />
+                    {String(editingData.location ?? displayChronicle.location ?? '').length >= TEXT_LIMITS.SHORT && (
+                      <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                        {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                      </div>
+                    )}
+                    {editFieldErrors.location && (
+                      <p role="alert" className="text-xs text-error mt-1 break-words">
+                        {editFieldErrors.location}
+                      </p>
+                    )}
                   </div>
 
-                  <div>
+                  <div id="chronicle-edit-field-sessionDate">
                     <div className="flex justify-between items-center mb-1">
                       <label className="text-micro font-mono text-on-surface-variant font-bold uppercase tracking-wider">
                         Data
                       </label>
-                      <span className={`text-micro font-mono ${String(editingData.date ?? displayChronicle.date ?? '').length >= 50 ? 'text-red-500' : 'text-on-surface-variant/60'}`}>
-                        {String(editingData.date ?? displayChronicle.date ?? '').length}/50
+                      <span className={`text-micro font-mono ${String(editingData.date ?? displayChronicle.date ?? '').length >= TEXT_LIMITS.SHORT ? 'text-red-500' : 'text-on-surface-variant/60'}`}>
+                        {String(editingData.date ?? displayChronicle.date ?? '').length}/{TEXT_LIMITS.SHORT}
                       </span>
                     </div>
                     <input
                       type="text"
-                      maxLength={50}
+                      maxLength={TEXT_LIMITS.SHORT}
                       value={editingData.date ?? displayChronicle.date ?? ''}
-                      onChange={(e) => setEditingData(prev => ({ ...prev, date: e.target.value }))}
+                      onChange={(e) => {
+                        setEditingData(prev => ({ ...prev, date: e.target.value }));
+                        if (editFieldErrors.sessionDate) {
+                          setEditFieldErrors(prev => {
+                            const next = { ...prev };
+                            delete next.sessionDate;
+                            return next;
+                          });
+                        }
+                      }}
                       placeholder="Data"
-                      className="w-full bg-surface-container-low border border-outline-variant/40 text-on-surface text-xs px-3 py-2 focus:border-primary focus:outline-none"
+                      className={`w-full bg-surface-container-low border ${editFieldErrors.sessionDate ? 'border-error' : 'border-outline-variant/40'} text-on-surface text-xs px-3 py-2 focus:border-primary focus:outline-none`}
                     />
+                    {String(editingData.date ?? displayChronicle.date ?? '').length >= TEXT_LIMITS.SHORT && (
+                      <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                        {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                      </div>
+                    )}
+                    {editFieldErrors.sessionDate && (
+                      <p role="alert" className="text-xs text-error mt-1 break-words">
+                        {editFieldErrors.sessionDate}
+                      </p>
+                    )}
                   </div>
                 </div>
 
                 {/* Major Event / Mission */}
-                <div>
+                <div id="chronicle-edit-field-mission">
                   <div className="flex justify-between items-center mb-1">
                     <label className="text-micro font-mono text-on-surface-variant font-bold uppercase tracking-wider">
                       Missão / Evento Principal
                     </label>
-                    <span className={`text-micro font-mono ${String(editingData.majorEvent ?? displayChronicle.majorEvent ?? '').length >= 50 ? 'text-red-500' : 'text-on-surface-variant/60'}`}>
-                      {String(editingData.majorEvent ?? displayChronicle.majorEvent ?? '').length}/50
+                    <span className={`text-micro font-mono ${String(editingData.majorEvent ?? displayChronicle.majorEvent ?? '').length >= TEXT_LIMITS.SHORT ? 'text-red-500' : 'text-on-surface-variant/60'}`}>
+                      {String(editingData.majorEvent ?? displayChronicle.majorEvent ?? '').length}/{TEXT_LIMITS.SHORT}
                     </span>
                   </div>
                   <input
                     type="text"
-                    maxLength={50}
+                    maxLength={TEXT_LIMITS.SHORT}
                     value={editingData.majorEvent ?? displayChronicle.majorEvent ?? ''}
-                    onChange={(e) => setEditingData(prev => ({ ...prev, majorEvent: e.target.value }))}
+                    onChange={(e) => {
+                      setEditingData(prev => ({ ...prev, majorEvent: e.target.value }));
+                      if (editFieldErrors.mission) {
+                        setEditFieldErrors(prev => {
+                          const next = { ...prev };
+                          delete next.mission;
+                          return next;
+                        });
+                      }
+                    }}
                     placeholder="Missão / Evento Principal"
-                    className="w-full bg-surface-container-low border border-outline-variant/40 text-on-surface text-xs px-3 py-2 focus:border-primary focus:outline-none"
+                    className={`w-full bg-surface-container-low border ${editFieldErrors.mission ? 'border-error' : 'border-outline-variant/40'} text-on-surface text-xs px-3 py-2 focus:border-primary focus:outline-none`}
                   />
+                  {String(editingData.majorEvent ?? displayChronicle.majorEvent ?? '').length >= TEXT_LIMITS.SHORT && (
+                    <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                      {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                    </div>
+                  )}
+                  {editFieldErrors.mission && (
+                    <p role="alert" className="text-xs text-error mt-1 break-words">
+                      {editFieldErrors.mission}
+                    </p>
+                  )}
                 </div>
 
-                {/* Cover Image Upload / URL */}
-                <div>
-                  <label className="text-micro font-mono text-on-surface-variant font-bold uppercase tracking-wider block mb-1">
-                    Ilustração da Capa
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      maxLength={500}
-                      placeholder="URL da imagem..."
-                      value={(editingData.image ?? displayChronicle.image)?.startsWith('data:') ? '' : (editingData.image ?? displayChronicle.image)}
-                      onChange={(e) => setEditingData(prev => ({ ...prev, image: e.target.value }))}
-                      className="flex-1 bg-surface-container-low border border-outline-variant/40 text-on-surface text-xs px-3 py-2 focus:border-primary focus:outline-none"
+                {/* Cover Image */}
+                <div id="chronicle-edit-field-illustrationUrl" className="flex flex-col gap-1.5">
+                  {campaignId ? (
+                    <ImageField
+                      label="Ilustração da Capa"
+                      variant="banner"
+                      campaignId={campaignId}
+                      removalMode="on-save"
+                      imageKey={editingData.imageKey !== undefined ? editingData.imageKey : (selectedChronicle.imageKey ?? null)}
+                      imageUrl={editingData.image !== undefined ? editingData.image : (selectedChronicle.image ?? null)}
+                      originalKey={originalImageKey}
+                      canRemove={canRemove}
+                      removeActor={removeActor}
+                      emptyNote={originalImageKey && !editingData.imageKey ? 'A imagem será apagada ao salvar.' : undefined}
+                      onChange={(key, url) => {
+                        setEditingData(prev => ({ ...prev, imageKey: key, image: url }));
+                        if (editFieldErrors.illustrationUrl) {
+                          setEditFieldErrors(prev => {
+                            const next = { ...prev };
+                            delete next.illustrationUrl;
+                            return next;
+                          });
+                        }
+                      }}
+                      onBusyChange={setImageBusy}
+                      disabled={updateMutation.isPending}
                     />
-                    <label className="bg-surface-container-low border border-outline-variant/40 hover:border-primary text-on-surface-variant hover:text-on-surface px-3 py-2 flex items-center gap-1.5 cursor-pointer text-xs font-mono font-bold uppercase transition-all shrink-0">
-                      <Upload className="w-3.5 h-3.5 text-primary" />
-                      <span>Upload</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            const reader = new FileReader();
-                            reader.onloadend = () => {
-                              if (typeof reader.result === 'string') {
-                                setEditingData(prev => ({ ...prev, image: reader.result as string }));
-                              }
-                            };
-                            reader.readAsDataURL(file);
-                          }
-                        }}
-                      />
-                    </label>
-                  </div>
+                  ) : (
+                    <div className="p-4 bg-surface-container border border-outline-variant text-center">
+                      <p className="text-xs text-on-surface-variant font-sans">
+                        Imagens exigem uma campanha selecionada.
+                      </p>
+                    </div>
+                  )}
+                  {editFieldErrors.illustrationUrl && (
+                    <p role="alert" className="text-xs text-error mt-1 break-words">
+                      {editFieldErrors.illustrationUrl}
+                    </p>
+                  )}
                 </div>
 
                 {/* Narrative text */}
-                <div className="flex-1 flex flex-col min-h-[220px]">
-                  <label className="text-micro font-mono text-on-surface-variant font-bold uppercase tracking-wider block mb-1">
-                    Diário de Relato Detalhado *
-                  </label>
+                <div id="chronicle-edit-field-narrative" className="flex-1 flex flex-col min-h-[220px]">
+                  <div className="flex justify-between items-center mb-1">
+                    <label className="text-micro font-mono text-on-surface-variant font-bold uppercase tracking-wider block">
+                      Diário de Relato Detalhado *
+                    </label>
+                    {(editingData.fullText ?? displayChronicle.fullText ?? '').length >= TEXT_LIMITS.LONG && (
+                      <span className="text-micro font-mono text-red-500">
+                        {limitReachedLabel(TEXT_LIMITS.LONG)}
+                      </span>
+                    )}
+                  </div>
                   <textarea
+                    maxLength={TEXT_LIMITS.LONG}
                     value={editingData.fullText ?? displayChronicle.fullText ?? ''}
-                    onChange={(e) => setEditingData(prev => ({ ...prev, fullText: e.target.value }))}
+                    onChange={(e) => {
+                      setEditingData(prev => ({ ...prev, fullText: e.target.value }));
+                      if (editFieldErrors.narrative) {
+                        setEditFieldErrors(prev => {
+                          const next = { ...prev };
+                          delete next.narrative;
+                          return next;
+                        });
+                      }
+                    }}
                     placeholder="Diário de relato detalhado..."
-                    className="w-full flex-1 font-serif text-xs leading-relaxed text-on-surface bg-surface-container-low border border-outline-variant/40 p-3 custom-scrollbar focus:border-primary focus:outline-none resize-none"
+                    className={`w-full flex-1 font-serif text-xs leading-relaxed text-on-surface bg-surface-container-low border ${editFieldErrors.narrative ? 'border-error' : 'border-outline-variant/40'} p-3 custom-scrollbar focus:border-primary focus:outline-none resize-none`}
                   />
+                  {editFieldErrors.narrative && (
+                    <p role="alert" className="text-xs text-error mt-1 break-words">
+                      {editFieldErrors.narrative}
+                    </p>
+                  )}
                 </div>
               </motion.div>
             )}
@@ -700,10 +957,7 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
               {/* Action Buttons */}
               <div className="absolute top-4 right-4 z-20 flex flex-col gap-2">
                 <button
-                  onClick={() => {
-                    setSelectedChronicle(null);
-                    setIsEditing(false);
-                  }}
+                  onClick={handleCloseReader}
                   className="text-[#fbb1a9] hover:text-[#fbb1a9] transition-colors cursor-pointer w-8 h-8 flex items-center justify-center bg-black/40 border border-[#fbb1a9]/30 hover:border-[#fbb1a9]"
                   title="Fechar"
                 >
@@ -716,9 +970,9 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                     {isEditing && (
                       <button
                         onClick={handleSaveEdit}
-                        disabled={!hasChanges || updateMutation.isPending}
+                        disabled={!hasChanges || updateMutation.isPending || imageBusy}
                         className={`md:hidden transition-colors cursor-pointer w-8 h-8 flex items-center justify-center bg-black/40 border border-[#fbb1a9]/50 hover:border-[#fbb1a9] ${
-                          !hasChanges ? 'text-[#fbb1a9]/40 opacity-50 cursor-not-allowed' : 'text-[#fbb1a9] hover:text-[#fbb1a9]'
+                          !hasChanges || updateMutation.isPending || imageBusy ? 'text-[#fbb1a9]/40 opacity-50 cursor-not-allowed' : 'text-[#fbb1a9] hover:text-[#fbb1a9]'
                         }`}
                         title="Salvar Alterações"
                       >
@@ -727,14 +981,7 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                     )}
 
                     <button
-                      onClick={() => {
-                        if (isEditing) {
-                          setIsEditing(false);
-                        } else {
-                          setEditingData(selectedChronicle);
-                          setIsEditing(true);
-                        }
-                      }}
+                      onClick={handleToggleEdit}
                       className={`text-[#fbb1a9] hover:text-[#fbb1a9] transition-colors cursor-pointer w-8 h-8 flex items-center justify-center bg-black/40 border ${
                         isEditing ? 'border-[#fbb1a9] bg-black/60' : 'border-[#fbb1a9]/30 hover:border-[#fbb1a9]'
                       }`}
@@ -764,41 +1011,6 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                   fallbackText={displayChronicle.title}
                 />
                 <div className="absolute inset-0 dark:bg-gradient-to-t dark:from-surface-container dark:via-surface-container/40 to-transparent"></div>
-                
-                {/* Mobile Inline Edit: Cover Image Input */}
-                {isEditing && (
-                  <div className="md:hidden absolute top-4 left-6 flex items-center gap-2 bg-black/60 border border-outline-variant/30 backdrop-blur-sm px-3 py-1.5 rounded-sm max-w-[calc(100%-80px)]">
-                    <span className="text-micro font-bold text-primary uppercase tracking-widest shrink-0">CAPA:</span>
-                    <label className="text-on-surface-variant hover:text-on-surface flex items-center cursor-pointer transition-colors shrink-0 px-2 border-r border-outline-variant/30" title="Upload Imagem">
-                      <Upload className="w-3.5 h-3.5" />
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            const reader = new FileReader();
-                            reader.onloadend = () => {
-                              if (typeof reader.result === 'string') {
-                                setEditingData(prev => ({ ...prev, image: reader.result as string }));
-                              }
-                            };
-                            reader.readAsDataURL(file);
-                          }
-                        }}
-                      />
-                    </label>
-                    <input
-                      type="text"
-                      maxLength={500}
-                      placeholder="URL da imagem..."
-                      value={editingData.image?.startsWith('data:') ? '' : (editingData.image || '')}
-                      onChange={(e) => setEditingData(prev => ({ ...prev, image: e.target.value }))}
-                      className="bg-white/95 text-zinc-900 placeholder:text-zinc-500 font-sans text-xs border border-zinc-300 rounded px-2 py-0.5 focus:outline-none w-32 min-w-0"
-                    />
-                  </div>
-                )}
 
                 {/* Banner Header Info */}
                 <div 
@@ -818,22 +1030,50 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
-                            maxLength={50}
+                            maxLength={TEXT_LIMITS.SHORT}
                             value={editingData.location ?? displayChronicle.location ?? ''}
-                            onChange={(e) => setEditingData(prev => ({ ...prev, location: e.target.value }))}
+                            onChange={(e) => {
+                              setEditingData(prev => ({ ...prev, location: e.target.value }));
+                              if (editFieldErrors.location) {
+                                setEditFieldErrors(prev => {
+                                  const next = { ...prev };
+                                  delete next.location;
+                                  return next;
+                                });
+                              }
+                            }}
                             placeholder="LOCALIZAÇÃO"
-                            className="font-mono text-micro tracking-widest text-white font-bold block uppercase bg-black/40 border border-outline-variant/30 px-2 py-1 w-32"
+                            className={`font-mono text-micro tracking-widest text-white font-bold block uppercase bg-black/40 border ${editFieldErrors.location ? 'border-error' : 'border-outline-variant/30'} px-2 py-1 w-32`}
                           />
                           <span className="font-mono text-micro tracking-widest text-white/90 font-bold block uppercase">• {displayChronicle.session}</span>
                         </div>
+                        {editFieldErrors.location && (
+                          <p role="alert" className="text-xs text-error mt-0.5 break-words">
+                            {editFieldErrors.location}
+                          </p>
+                        )}
                         <input
                           type="text"
-                          maxLength={50}
+                          maxLength={TEXT_LIMITS.SHORT}
                           value={editingData.title ?? displayChronicle.title ?? ''}
-                          onChange={(e) => setEditingData(prev => ({ ...prev, title: e.target.value }))}
+                          onChange={(e) => {
+                            setEditingData(prev => ({ ...prev, title: e.target.value }));
+                            if (editFieldErrors.title) {
+                              setEditFieldErrors(prev => {
+                                const next = { ...prev };
+                                delete next.title;
+                                return next;
+                              });
+                            }
+                          }}
                           placeholder="Título da Sessão"
-                          className="font-serif text-xl text-white font-bold leading-tight bg-black/40 border border-outline-variant/30 px-2 py-1 w-full"
+                          className={`font-serif text-xl text-white font-bold leading-tight bg-black/40 border ${editFieldErrors.title ? 'border-error' : 'border-outline-variant/30'} px-2 py-1 w-full`}
                         />
+                        {editFieldErrors.title && (
+                          <p role="alert" className="text-xs text-error mt-0.5 break-words">
+                            {editFieldErrors.title}
+                          </p>
+                        )}
                       </div>
 
                       {/* Desktop Live Preview Title */}
@@ -866,6 +1106,49 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
 
               {/* Reader detailed text area */}
               <div className="p-6 md:p-8 overflow-y-auto custom-scrollbar flex-1 space-y-4">
+                {/* Mobile Inline Edit: Cover Image */}
+                {isEditing && (
+                  <div id="chronicle-mobile-field-illustrationUrl" className="md:hidden flex flex-col gap-1.5 pb-2 border-b border-outline-variant/30">
+                    {campaignId ? (
+                      <ImageField
+                        label="Ilustração da Capa"
+                        variant="banner"
+                        campaignId={campaignId}
+                        removalMode="on-save"
+                        imageKey={editingData.imageKey !== undefined ? editingData.imageKey : (selectedChronicle.imageKey ?? null)}
+                        imageUrl={editingData.image !== undefined ? editingData.image : (selectedChronicle.image ?? null)}
+                        originalKey={originalImageKey}
+                        canRemove={canRemove}
+                        removeActor={removeActor}
+                        emptyNote={originalImageKey && !editingData.imageKey ? 'A imagem será apagada ao salvar.' : undefined}
+                        onChange={(key, url) => {
+                          setEditingData(prev => ({ ...prev, imageKey: key, image: url }));
+                          if (editFieldErrors.illustrationUrl) {
+                            setEditFieldErrors(prev => {
+                              const next = { ...prev };
+                              delete next.illustrationUrl;
+                              return next;
+                            });
+                          }
+                        }}
+                        onBusyChange={setImageBusy}
+                        disabled={updateMutation.isPending}
+                      />
+                    ) : (
+                      <div className="p-4 bg-surface-container border border-outline-variant text-center">
+                        <p className="text-xs text-on-surface-variant font-sans">
+                          Imagens exigem uma campanha selecionada.
+                        </p>
+                      </div>
+                    )}
+                    {editFieldErrors.illustrationUrl && (
+                      <p role="alert" className="text-xs text-error mt-1 break-words">
+                        {editFieldErrors.illustrationUrl}
+                      </p>
+                    )}
+                  </div>
+                )}
+
                 <div className="flex items-center justify-between text-xs font-mono text-on-surface-variant pb-2 border-b border-outline-variant/30">
                   <span className="text-primary font-bold tracking-widest">RELATO COMPLETO DE SESSÃO</span>
                   {isEditing ? (
@@ -874,12 +1157,26 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                       <div className="md:hidden mr-12 relative">
                         <input
                           type="text"
-                          maxLength={50}
+                          maxLength={TEXT_LIMITS.SHORT}
                           value={editingData.date ?? displayChronicle.date ?? ''}
-                          onChange={(e) => setEditingData(prev => ({ ...prev, date: e.target.value }))}
+                          onChange={(e) => {
+                            setEditingData(prev => ({ ...prev, date: e.target.value }));
+                            if (editFieldErrors.sessionDate) {
+                              setEditFieldErrors(prev => {
+                                const next = { ...prev };
+                                delete next.sessionDate;
+                                return next;
+                              });
+                            }
+                          }}
                           placeholder="Data"
-                          className="bg-surface-container border border-outline-variant/30 px-2 py-1 text-right w-28 text-xs focus:border-primary focus:outline-none"
+                          className={`bg-surface-container border ${editFieldErrors.sessionDate ? 'border-error' : 'border-outline-variant/30'} px-2 py-1 text-right w-28 text-xs focus:border-primary focus:outline-none`}
                         />
+                        {editFieldErrors.sessionDate && (
+                          <p role="alert" className="text-xs text-error mt-1 break-words">
+                            {editFieldErrors.sessionDate}
+                          </p>
+                        )}
                       </div>
                       {/* Desktop Live Preview Date */}
                       <div className="hidden md:block">
@@ -900,12 +1197,26 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                       <div className="md:hidden relative w-full">
                         <input
                           type="text"
-                          maxLength={50}
+                          maxLength={TEXT_LIMITS.SHORT}
                           value={editingData.majorEvent ?? displayChronicle.majorEvent ?? ''}
-                          onChange={(e) => setEditingData(prev => ({ ...prev, majorEvent: e.target.value }))}
+                          onChange={(e) => {
+                            setEditingData(prev => ({ ...prev, majorEvent: e.target.value }));
+                            if (editFieldErrors.mission) {
+                              setEditFieldErrors(prev => {
+                                const next = { ...prev };
+                                delete next.mission;
+                                return next;
+                              });
+                            }
+                          }}
                           placeholder="Missão / Evento Principal"
-                          className="font-sans text-xs text-on-surface font-bold mt-0.5 block bg-black/40 border border-outline-variant/30 px-3 py-1.5 w-full focus:border-primary focus:outline-none"
+                          className={`font-sans text-xs text-on-surface font-bold mt-0.5 block bg-black/40 border ${editFieldErrors.mission ? 'border-error' : 'border-outline-variant/30'} px-3 py-1.5 w-full focus:border-primary focus:outline-none`}
                         />
+                        {editFieldErrors.mission && (
+                          <p role="alert" className="text-xs text-error mt-1 break-words">
+                            {editFieldErrors.mission}
+                          </p>
+                        )}
                       </div>
                       {/* Desktop Live Preview Mission */}
                       <span className="hidden md:block font-sans text-xs text-on-surface font-bold mt-0.5">
@@ -923,11 +1234,31 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                     {/* Mobile Inline Narrative textarea */}
                     <div className="md:hidden">
                       <textarea
+                        maxLength={TEXT_LIMITS.LONG}
                         value={editingData.fullText ?? displayChronicle.fullText ?? ''}
-                        onChange={(e) => setEditingData(prev => ({ ...prev, fullText: e.target.value }))}
+                        onChange={(e) => {
+                          setEditingData(prev => ({ ...prev, fullText: e.target.value }));
+                          if (editFieldErrors.narrative) {
+                            setEditFieldErrors(prev => {
+                              const next = { ...prev };
+                              delete next.narrative;
+                              return next;
+                            });
+                          }
+                        }}
                         placeholder="Diário de relato detalhado..."
-                        className="w-full font-serif text-sm leading-relaxed text-on-surface bg-surface-container border border-outline-variant/30 p-4 min-h-[200px] custom-scrollbar focus:border-primary focus:outline-none resize-y"
+                        className={`w-full font-serif text-sm leading-relaxed text-on-surface bg-surface-container border ${editFieldErrors.narrative ? 'border-error' : 'border-outline-variant/30'} p-4 min-h-[200px] custom-scrollbar focus:border-primary focus:outline-none resize-none`}
                       />
+                      {(editingData.fullText ?? displayChronicle.fullText ?? '').length >= TEXT_LIMITS.LONG && (
+                        <div className="text-right mt-1 text-micro font-medium text-red-500/80">
+                          {limitReachedLabel(TEXT_LIMITS.LONG)}
+                        </div>
+                      )}
+                      {editFieldErrors.narrative && (
+                        <p role="alert" className="text-xs text-error mt-1 break-words">
+                          {editFieldErrors.narrative}
+                        </p>
+                      )}
                     </div>
                     {/* Desktop Live Preview Narrative */}
                     <div className="hidden md:block">
@@ -1040,18 +1371,26 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
       {/* Creation/Registration Modal */}
       <Modal
         isOpen={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
+        onClose={handleCloseCreateModal}
         title="Registrar Nova Crônica"
         icon={<BookOpen className="w-5 h-5 text-primary" />}
         maxWidth="max-w-xl"
         onSubmit={handleCreateChronicle}
         footer={
-          <div className="flex justify-end w-full">
+          <div className="flex justify-end gap-2 w-full">
+            <button
+              type="button"
+              disabled={createImageBusy || createMutation.isPending}
+              onClick={handleCloseCreateModal}
+              className="px-3 py-1.5 text-xs uppercase font-mono text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+            >
+              Cancelar
+            </button>
             <SaveButton
               type="submit"
-              label="Salvar"
+              label={createMutation.isPending ? "Salvando..." : "Salvar"}
               variant="primary-ghost"
-              disabled={createMutation.isPending}
+              disabled={createMutation.isPending || createImageBusy}
             />
           </div>
         }
@@ -1075,22 +1414,36 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
             </div>
 
             {/* Title */}
-            <div>
+            <div id="chronicle-create-field-title">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">Título da Sessão *</label>
               <div className="w-full">
                 <input
                   type="text"
                   required
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   placeholder="e.g. O Guardião das Trevas"
                   value={newTitle}
-                  onChange={(e) => setNewTitle(e.target.value)}
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
+                  onChange={(e) => {
+                    setNewTitle(e.target.value);
+                    if (createFieldErrors.title) {
+                      setCreateFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.title;
+                        return next;
+                      });
+                    }
+                  }}
+                  className={`w-full bg-surface-container border ${createFieldErrors.title ? 'border-error' : 'border-outline-variant'} ${newTitle.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
                 />
-                {newTitle.length >= 50 && (
+                {newTitle.length >= TEXT_LIMITS.SHORT && (
                   <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                    Limite atingido (50)
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
                   </div>
+                )}
+                {createFieldErrors.title && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {createFieldErrors.title}
+                  </p>
                 )}
               </div>
             </div>
@@ -1098,118 +1451,151 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {/* Location */}
-            <div>
+            <div id="chronicle-create-field-location">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">Localização *</label>
               <div className="w-full">
                 <input
                   type="text"
                   required
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   placeholder="e.g. CATACUMBAS DE ARKANUN"
                   value={newLocation}
-                  onChange={(e) => setNewLocation(e.target.value)}
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
+                  onChange={(e) => {
+                    setNewLocation(e.target.value);
+                    if (createFieldErrors.location) {
+                      setCreateFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.location;
+                        return next;
+                      });
+                    }
+                  }}
+                  className={`w-full bg-surface-container border ${createFieldErrors.location ? 'border-error' : 'border-outline-variant'} ${newLocation.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
                 />
-                {newLocation.length >= 50 && (
+                {newLocation.length >= TEXT_LIMITS.SHORT && (
                   <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                    Limite atingido (50)
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
                   </div>
+                )}
+                {createFieldErrors.location && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {createFieldErrors.location}
+                  </p>
                 )}
               </div>
             </div>
 
             {/* Date */}
-            <div>
+            <div id="chronicle-create-field-sessionDate">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">Data de Aventura *</label>
               <div className="w-full">
                 <input
                   type="text"
                   required
-                  maxLength={50}
+                  maxLength={TEXT_LIMITS.SHORT}
                   placeholder="e.g. 10 de Maio, 1542"
                   value={newDate}
-                  onChange={(e) => setNewDate(e.target.value)}
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
+                  onChange={(e) => {
+                    setNewDate(e.target.value);
+                    if (createFieldErrors.sessionDate) {
+                      setCreateFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.sessionDate;
+                        return next;
+                      });
+                    }
+                  }}
+                  className={`w-full bg-surface-container border ${createFieldErrors.sessionDate ? 'border-error' : 'border-outline-variant'} ${newDate.length >= TEXT_LIMITS.SHORT ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`}
                 />
-                {newDate.length >= 50 && (
+                {newDate.length >= TEXT_LIMITS.SHORT && (
                   <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                    Limite atingido (50)
+                    {limitReachedLabel(TEXT_LIMITS.SHORT)}
                   </div>
+                )}
+                {createFieldErrors.sessionDate && (
+                  <p role="alert" className="text-xs text-error mt-1 break-words">
+                    {createFieldErrors.sessionDate}
+                  </p>
                 )}
               </div>
             </div>
           </div>
 
-          {/* Banner Image URL + Upload */}
-          <div>
-            <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">
-              Ilustração da Crônica
-            </label>
-            <div className="space-y-2">
-              <div className="flex gap-2">
-                <div className="w-full">
-                  <input
-                    type="text"
-                    maxLength={500}
-                    placeholder="https://exemplo.com/imagem.jpg ou faça upload"
-                    value={newImage}
-                    onChange={(e) => setNewImage(e.target.value)}
-                    className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
-                  />
-                  {newImage.length >= 500 && (
-                    <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                      Limite atingido (500)
-                    </div>
-                  )}
-                </div>
-                <label className="bg-surface-container border border-outline-variant hover:border-primary text-on-surface-variant hover:text-on-surface px-4 py-2.5 flex items-center gap-2 cursor-pointer text-xs font-bold uppercase transition-all shrink-0">
-                  <Upload className="w-4 h-4 text-primary" />
-                  <span>Upload</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        const reader = new FileReader();
-                        reader.onloadend = () => {
-                          if (typeof reader.result === 'string') {
-                            setNewImage(reader.result);
-                          }
-                        };
-                        reader.readAsDataURL(file);
-                      }
-                    }}
-                    className="hidden"
-                  />
-                </label>
+          {/* Cover Image */}
+          <div id="chronicle-create-field-illustrationUrl" className="flex flex-col gap-1.5">
+            {campaignId ? (
+              <ImageField
+                label="Ilustração da Capa"
+                variant="banner"
+                campaignId={campaignId}
+                removalMode="on-save"
+                imageKey={createChronicleImage.key}
+                imageUrl={createChronicleImage.url}
+                originalKey={null}
+                canRemove={canRemove}
+                removeActor={removeActor}
+                onChange={(key, url) => {
+                  setCreateChronicleImage({ key, url });
+                  if (createFieldErrors.illustrationUrl) {
+                    setCreateFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.illustrationUrl;
+                      return next;
+                    });
+                  }
+                }}
+                onBusyChange={setCreateImageBusy}
+                disabled={createMutation.isPending}
+              />
+            ) : (
+              <div className="p-4 bg-surface-container border border-outline-variant text-center">
+                <p className="text-xs text-on-surface-variant font-sans">
+                  Imagens exigem uma campanha selecionada.
+                </p>
               </div>
-              {newImage && (
-                <div className="relative w-full h-28 border border-outline-variant overflow-hidden bg-black/40">
-                  <ImageWithFallback
-                    src={newImage}
-                    alt="Pré-visualização da Ilustração"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute top-2 right-2 bg-black/70 border border-outline-variant px-2 py-0.5 text-micro font-mono font-bold text-primary">
-                    Pré-visualização
-                  </div>
-                </div>
-              )}
-            </div>
+            )}
+            {createFieldErrors.illustrationUrl && (
+              <p role="alert" className="text-xs text-error mt-1 break-words">
+                {createFieldErrors.illustrationUrl}
+              </p>
+            )}
           </div>
 
           {/* Full Text area */}
-          <div>
-            <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1.5 block">Diário de Relato Detalhado *</label>
+          <div id="chronicle-create-field-narrative">
+            <div className="flex justify-between items-center mb-1.5">
+              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
+                Diário de Relato Detalhado *
+              </label>
+              {newFullText.length >= TEXT_LIMITS.LONG && (
+                <span className="text-micro font-mono text-red-500">
+                  {limitReachedLabel(TEXT_LIMITS.LONG)}
+                </span>
+              )}
+            </div>
             <textarea
               required
               rows={6}
+              maxLength={TEXT_LIMITS.LONG}
               placeholder="e.g. Diário completo documentando toda a jornada detalhada para o mestre e os jogadores..."
               value={newFullText}
-              onChange={(e) => setNewFullText(e.target.value)}
-              className="w-full bg-surface-container border border-outline-variant text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none custom-scrollbar"
+              onChange={(e) => {
+                setNewFullText(e.target.value);
+                if (createFieldErrors.narrative) {
+                  setCreateFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.narrative;
+                    return next;
+                  });
+                }
+              }}
+              className={`w-full bg-surface-container border ${createFieldErrors.narrative ? 'border-error' : 'border-outline-variant'} text-on-surface text-sm px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none custom-scrollbar resize-none`}
             />
+            {createFieldErrors.narrative && (
+              <p role="alert" className="text-xs text-error mt-1 break-words">
+                {createFieldErrors.narrative}
+              </p>
+            )}
           </div>
         </div>
       </Modal>

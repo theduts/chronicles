@@ -13,6 +13,7 @@ export interface CampaignChronicleItem {
   location?: string;
   mission?: string;
   illustrationUrl?: string;
+  illustrationKey?: string;
   narrative: string;
   createdAt?: string;
   updatedAt?: string;
@@ -24,7 +25,8 @@ export interface CampaignChronicleCreateInput {
   sessionDate?: string;
   location?: string;
   mission?: string;
-  illustrationUrl?: string;
+  /** Armazena a chave de storage (storageKey) validada pelo backend */
+  illustrationUrl?: string | null;
   narrative: string;
 }
 
@@ -45,7 +47,11 @@ export function useCreateChronicleMutation(campaignId?: string) {
   return useMutation({
     mutationFn: async (payload: CampaignChronicleCreateInput) => {
       if (!campaignId) throw new Error('ID da campanha ausente');
-      const response = await api.post<CampaignChronicleItem>(`/campaigns/${campaignId}/chronicles`, payload);
+      const response = await api.post<CampaignChronicleItem>(
+        `/campaigns/${campaignId}/chronicles`,
+        payload,
+        { skipGlobalErrorToast: true }
+      );
       return response.data;
     },
     onSuccess: (data) => {
@@ -63,7 +69,11 @@ export function useUpdateChronicleMutation(campaignId?: string) {
   return useMutation({
     mutationFn: async ({ chronicleId, payload }: { chronicleId: string; payload: CampaignChronicleCreateInput }) => {
       if (!campaignId) throw new Error('ID da campanha ausente');
-      const response = await api.put<CampaignChronicleItem>(`/campaigns/${campaignId}/chronicles/${chronicleId}`, payload);
+      const response = await api.put<CampaignChronicleItem>(
+        `/campaigns/${campaignId}/chronicles/${chronicleId}`,
+        payload,
+        { skipGlobalErrorToast: true }
+      );
       return response.data;
     },
     onSuccess: (data) => {
