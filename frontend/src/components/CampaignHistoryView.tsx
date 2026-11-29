@@ -667,6 +667,27 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     }
   };
 
+  const onImageRejected = (
+    err: unknown,
+    discard: () => void,
+    setImageState: (state: { key: string | null; url: string | null }) => void,
+    isExisting: boolean,
+    originalKey: string | null,
+    originalUrl: string | null,
+    fieldName = 'imageUrl'
+  ) => {
+    if (!isDefinitiveReject(err)) return;
+    const data = (err as any)?.response?.data;
+    if (data?.code === 'IMAGE_REJECTED' || data?.errors?.[fieldName]) {
+      discard();
+      if (isExisting && originalKey) {
+        setImageState({ key: originalKey, url: originalUrl });
+      } else {
+        setImageState({ key: null, url: null });
+      }
+    }
+  };
+
   // Import NPC states
   const [showImportNpcModal, setShowImportNpcModal] = useState(false);
   const [availableNpcs, setAvailableNpcs] = useState<any[]>([]);
@@ -900,9 +921,15 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       } catch (err: any) {
         console.error('Erro ao salvar persona:', err);
         const data = err?.response?.data;
-        if (!isExisting && !isLinked && isDefinitiveReject(err) && (data?.errors?.imageUrl || data?.code === 'IMAGE_REJECTED')) {
-          discardPendingPersonaImage();
-          setEditPersonaImageState({ key: null, url: null });
+        if (!isLinked) {
+          onImageRejected(
+            err,
+            discardPendingPersonaImage,
+            setEditPersonaImageState,
+            Boolean(isExisting),
+            editPersonaOriginalKey,
+            selectedPersona.image || null,
+          );
         }
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
@@ -1036,10 +1063,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       } catch (err: any) {
         console.error('Erro ao salvar mapa:', err);
         const data = err?.response?.data;
-        if (!isExisting && isDefinitiveReject(err) && (data?.errors?.imageUrl || data?.code === 'IMAGE_REJECTED')) {
-          discardPendingMapImage();
-          setEditMapImageState({ key: null, url: null });
-        }
+        onImageRejected(
+          err,
+          discardPendingMapImage,
+          setEditMapImageState,
+          Boolean(isExisting),
+          editMapOriginalKey,
+          selectedMap.url || null,
+        );
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditMapFieldErrors(errors);
@@ -1184,10 +1215,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       } catch (err: any) {
         console.error('Erro ao salvar local:', err);
         const data = err?.response?.data;
-        if (!isExisting && isDefinitiveReject(err) && (data?.errors?.imageUrl || data?.code === 'IMAGE_REJECTED')) {
-          discardPendingGeoImage();
-          setEditGeoImageState({ key: null, url: null });
-        }
+        onImageRejected(
+          err,
+          discardPendingGeoImage,
+          setEditGeoImageState,
+          Boolean(isExisting),
+          editGeoOriginalKey,
+          selectedGeo.image || null,
+        );
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditGeoFieldErrors(errors);
@@ -1300,10 +1335,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       } catch (err: any) {
         console.error('Erro ao salvar facção:', err);
         const data = err?.response?.data;
-        if (!isExisting && isDefinitiveReject(err) && (data?.errors?.imageUrl || data?.code === 'IMAGE_REJECTED')) {
-          discardPendingFactionImage();
-          setEditFactionImageState({ key: null, url: null });
-        }
+        onImageRejected(
+          err,
+          discardPendingFactionImage,
+          setEditFactionImageState,
+          Boolean(isExisting),
+          editFactionOriginalKey,
+          selectedFaction.image || null,
+        );
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditFactionFieldErrors(errors);
@@ -1433,10 +1472,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       } catch (err: any) {
         console.error('Erro ao salvar deidade:', err);
         const data = err?.response?.data;
-        if (!isExisting && isDefinitiveReject(err) && (data?.errors?.imageUrl || data?.code === 'IMAGE_REJECTED')) {
-          discardPendingGodImage();
-          setEditGodImageState({ key: null, url: null });
-        }
+        onImageRejected(
+          err,
+          discardPendingGodImage,
+          setEditGodImageState,
+          Boolean(isExisting),
+          editGodOriginalKey,
+          selectedGod.image || null,
+        );
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditGodFieldErrors(errors);

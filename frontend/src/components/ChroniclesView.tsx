@@ -222,6 +222,14 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
       } catch (err: any) {
         console.error('Erro ao atualizar crônica:', err);
         const data = err?.response?.data;
+        if (isDefinitiveReject(err) && (data?.errors?.illustrationUrl || data?.code === 'IMAGE_REJECTED')) {
+          discardPendingEditImage();
+          setEditingData((prev) => ({
+            ...prev,
+            imageKey: originalImageKey,
+            image: selectedChronicle.image,
+          }));
+        }
         if (data?.errors && typeof data.errors === 'object') {
           const errors = data.errors as Record<string, string>;
           setEditFieldErrors(errors);
