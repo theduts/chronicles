@@ -75,17 +75,18 @@ class BestiaryAndSpellsControllerTest {
     }
 
     @Test
-    @DisplayName("GET /api/bestiary should return official seeded monsters (Flyway V3)")
+    @DisplayName("GET /api/bestiary should return official seeded monsters (Flyway V3) without portraitUrl")
     void shouldReturnOfficialBestiaryMonsters() throws Exception {
         mockMvc.perform(get("/api/bestiary")
                         .header(HttpHeaders.AUTHORIZATION, jwtToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))))
-                .andExpect(jsonPath("$[0].isOfficial").value(true));
+                .andExpect(jsonPath("$[0].isOfficial").value(true))
+                .andExpect(jsonPath("$[0].portraitUrl").doesNotExist());
     }
 
     @Test
-    @DisplayName("POST and GET /api/bestiary with campaignId should create and retrieve campaign monster")
+    @DisplayName("POST and GET /api/bestiary with campaignId should create and retrieve campaign monster without portraitUrl")
     void shouldCreateAndRetrieveCampaignMonster() throws Exception {
         BestiaryRequest request = BestiaryRequest.builder()
                 .name("Quimera Abissal")
@@ -104,13 +105,39 @@ class BestiaryAndSpellsControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id").exists())
                 .andExpect(jsonPath("$.name").value("Quimera Abissal"))
-                .andExpect(jsonPath("$.isOfficial").value(false));
+                .andExpect(jsonPath("$.isOfficial").value(false))
+                .andExpect(jsonPath("$.portraitUrl").doesNotExist());
 
         mockMvc.perform(get("/api/bestiary")
                         .param("campaignId", campaign.getId().toString())
                         .header(HttpHeaders.AUTHORIZATION, jwtToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))));
+                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))))
+                .andExpect(jsonPath("$[0].portraitUrl").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("POST /api/bestiary with portraitUrl in payload should ignore it and return 201 Created")
+    void shouldIgnorePortraitUrlInBestiaryCreate() throws Exception {
+        String jsonPayload = """
+                {
+                    "name": "Basilisco Sombrio",
+                    "category": "MONSTRO",
+                    "pv": 30,
+                    "ip": 2,
+                    "portraitUrl": "http://evil.com/basilisk.png",
+                    "campaignId": "%s"
+                }
+                """.formatted(campaign.getId());
+
+        mockMvc.perform(post("/api/bestiary")
+                        .header(HttpHeaders.AUTHORIZATION, jwtToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonPayload))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").exists())
+                .andExpect(jsonPath("$.name").value("Basilisco Sombrio"))
+                .andExpect(jsonPath("$.portraitUrl").doesNotExist());
     }
 
     @Test

@@ -47,7 +47,7 @@ public class MediaReconciliationJob {
             MediaAssetService mediaAssetService,
             MediaReferenceChecker mediaReferenceChecker,
             Clock clock,
-            @Value("${media.cleanup.unreferenced-enabled:false}") boolean unreferencedEnabled,
+            @Value("${media.cleanup.unreferenced-enabled:true}") boolean unreferencedEnabled,
             @Value("${media.cleanup.orphan-objects-enabled:false}") boolean orphanObjectsEnabled
     ) {
         this.fileStorageService = fileStorageService;

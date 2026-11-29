@@ -18,7 +18,6 @@ public class BestiaryResponse {
     private String movement;
     private java.util.Map<String, Object> attributes;
     private java.util.List<Object> abilities;
-    private String portraitUrl;
     private Boolean isOfficial;
     private UUID campaignId;
     private Instant createdAt;

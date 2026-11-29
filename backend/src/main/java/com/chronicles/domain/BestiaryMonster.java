@@ -52,9 +52,6 @@ public class BestiaryMonster {
     @Column(columnDefinition = "jsonb")
     private java.util.List<Object> abilities;
 
-    @Column(name = "portrait_url", columnDefinition = "TEXT")
-    private String portraitUrl;
-
     @Column(name = "is_official", nullable = false)
     @Builder.Default
     private Boolean isOfficial = false;

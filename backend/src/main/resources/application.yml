@@ -50,8 +50,9 @@ media:
     personal-bytes: ${MEDIA_QUOTA_PERSONAL_BYTES:31457280}
     campaign-bytes: ${MEDIA_QUOTA_CAMPAIGN_BYTES:104857600}
   cleanup:
-    pending-enabled: ${MEDIA_CLEANUP_PENDING_ENABLED:false}
-    unreferenced-enabled: ${MEDIA_CLEANUP_UNREFERENCED_ENABLED:false}
+    # D-14: limpezas com checagem de referência ativas por padrão; órfãos permanecem desligados
+    pending-enabled: ${MEDIA_CLEANUP_PENDING_ENABLED:true}
+    unreferenced-enabled: ${MEDIA_CLEANUP_UNREFERENCED_ENABLED:true}
     orphan-objects-enabled: ${MEDIA_CLEANUP_ORPHAN_OBJECTS_ENABLED:false}
 
 

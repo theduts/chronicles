@@ -36,7 +36,7 @@ public class MediaCleanupJob {
             MediaAssetService mediaAssetService,
             MediaReferenceChecker mediaReferenceChecker,
             Clock clock,
-            @Value("${media.cleanup.pending-enabled:false}") boolean pendingEnabled
+            @Value("${media.cleanup.pending-enabled:true}") boolean pendingEnabled
     ) {
         this.mediaUploadAttemptRepository = mediaUploadAttemptRepository;
         this.mediaAssetRepository = mediaAssetRepository;
@@ -61,8 +61,8 @@ public class MediaCleanupJob {
             );
             for (MediaAsset asset : stalePending) {
                 try {
-                    // Nada confirma um asset ainda; sem esta checagem a limpeza apagaria imagens em uso.
-                    // Se o verificador falhar, o asset é tratado como referenciado e fica.
+                    // Assets são confirmados ao vincular às entidades desde a Fase 12.
+                    // Se o verificador falhar ou indicar uso, o asset pendente é mantido.
                     if (mediaReferenceChecker.isReferenced(asset.getStorageKey())) {
                         continue;
                     }

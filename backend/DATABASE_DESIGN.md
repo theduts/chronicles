@@ -21,8 +21,9 @@ Fonte da verdade: `backend/src/main/resources/db/migration/`. **Toda alteração
 | V10 | `V10__rename_familiares_enhancement_label.sql` | Correção de label em `system_rules('aprimoramentos')`. |
 | V11 | `V11__create_campaign_invites_and_attempt_counters.sql` | Tabelas `campaign_invites`, `join_attempts` e `invite_attempts` (convites e segurança). |
 | V12 | `V12__create_media_assets_and_upload_attempts.sql` | Tabelas `media_assets` (pipeline único e entrega pública de mídia) e `media_upload_attempts` (rate limiting de upload). Ver seção 15. |
+| V13 | `V13__image_keys_cleanup_and_bestiary_portrait_drop.sql` | Limpeza do JSONB (remove portraitUrl), normalização das 5 colunas de imagem para storage_key, confirmação de assets em uso, índices parciais e remoção de `portrait_url` do Bestiário. Ver seção 16. |
 
-> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V12** estão consolidados nas seções 14 e 15 e nas notas "Atualizado em Vx" de cada seção.
+> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V13** estão consolidados nas seções 14, 15 e 16 e nas notas "Atualizado em Vx" de cada seção.
 
 ---
 
@@ -753,5 +754,22 @@ CREATE TABLE media_upload_attempts (
 
 CREATE INDEX idx_media_upload_attempts_user_created ON media_upload_attempts (user_id, created_at);
 ```
+
+---
+
+## 16. Limpeza de Chaves de Mídia e Remoção de Imagem do Bestiário (Migration V13)
+
+### Decisões e Justificativas:
+1. **Desacoplamento e Normalização das Colunas de Mídia (Fase 12):**
+   - As 5 colunas de imagem (`characters.portrait_url`, `campaigns.illustration_url`, `campaign_npcs.portrait_url`, `campaign_chronicles.illustration_url`, `campaign_lore.image_url`) passam a armazenar estritamente a `storage_key` (`UUID.png` ou `UUID.jpg`).
+   - URLs legadas e dados base64/externos que não correspondam a um `media_assets` no escopo apropriado são anulados.
+   - Aplicação da regra de unicidade de chave (D-12) com hierarquia: `characters` > `campaigns` > `campaign_npcs` > `campaign_chronicles` > `campaign_lore`.
+2. **Limpeza do Retrato no JSONB (D-01 / FR-IMG-12):**
+   - O campo `portraitUrl` foi totalmente removido dos JSONBs de fichas (`sheet`, `proposed_sheet`, `sheet_last_level` de `characters`) e de tickets (`changes` de `character_review_tickets`).
+3. **Remoção de Imagem do Bestiário (D-10):**
+   - O Bestiário não possui campo de imagem na API/UI; a coluna legada `portrait_url` da tabela `bestiary_monsters` foi excluída (`DROP COLUMN IF EXISTS portrait_url`).
+4. **Índices Parciais para Verificação de Referências:**
+   - Criação de 5 índices parciais (`WHERE column IS NOT NULL`) nas colunas de imagem para otimizar as consultas dos jobs de reconciliação e deleção.
+
 
 

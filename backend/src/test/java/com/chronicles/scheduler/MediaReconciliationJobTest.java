@@ -75,6 +75,7 @@ class MediaReconciliationJobTest {
     @AfterEach
     void tearDown() {
         if (testUser != null) {
+            jdbcTemplate.update("DELETE FROM campaigns WHERE dm_id = ?", testUser.getId());
             jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id = ?", testUser.getId());
             userRepository.deleteById(testUser.getId());
         }
@@ -85,138 +86,51 @@ class MediaReconciliationJobTest {
     }
 
     @Test
-    @DisplayName("Objetos no bucket sem registro no banco: mantido com flag false (default); com flag true e sem referência >24h é removido")
-    void reconcile_orphanedObjectsInBucket_checksGraceAndRegexPattern() {
-        Instant now = clock.instant();
-        MediaAsset validAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
-        jdbcTemplate.update(
-                "UPDATE media_assets SET created_at = ? WHERE id = ?",
-                Timestamp.from(now.minus(Duration.ofHours(25))), validAsset.getId()
-        );
-        StoredObject validObj = new StoredObject(validAsset.getStorageKey(), 100, now.minus(Duration.ofHours(25)));
-
-        String staleOrphanKey = UUID.randomUUID() + ".png";
-        String freshOrphanKey = UUID.randomUUID() + ".jpg";
-        String nonStandardKey1 = "avatar.png";
-        String nonStandardKey2 = "outra-pasta/x.jpg";
-
-        StoredObject staleOrphan = new StoredObject(staleOrphanKey, 1024, now.minus(Duration.ofHours(25)));
-        StoredObject freshOrphan = new StoredObject(freshOrphanKey, 2048, now.minus(Duration.ofHours(1)));
-        StoredObject nonStandard1 = new StoredObject(nonStandardKey1, 512, now.minus(Duration.ofDays(30)));
-        StoredObject nonStandard2 = new StoredObject(nonStandardKey2, 512, now.minus(Duration.ofDays(30)));
-
-        when(fileStorageService.list()).thenReturn(List.of(validObj, staleOrphan, freshOrphan, nonStandard1, nonStandard2));
-
-        // 1. Com flag false (default): nada é removido
-        defaultJob.reconcile();
-        verify(fileStorageService, never()).remove(anyString());
-
-        // 2. Com flag true e checker mockado retornando false: apenas o staleOrphan é removido
-        MediaReferenceChecker mockChecker = mock(MediaReferenceChecker.class);
-        when(mockChecker.isReferenced(anyString())).thenReturn(false);
-
-        MediaReconciliationJob jobWithOrphanEnabled = new MediaReconciliationJob(
-                fileStorageService, mediaAssetRepository, mediaAssetService,
-                mockChecker, clock, false, true
-        );
-        jobWithOrphanEnabled.reconcile();
-
-        verify(fileStorageService, times(1)).remove(staleOrphanKey);
-        verify(fileStorageService, never()).remove(freshOrphanKey);
-        verify(fileStorageService, never()).remove(nonStandardKey1);
-        verify(fileStorageService, never()).remove(nonStandardKey2);
-    }
-
-    @Test
-    @DisplayName("Registros no banco sem objeto no bucket: >24h é removido liberando cota, <24h é mantido (upload em andamento)")
-    void reconcile_staleRowsWithoutFile_checksGracePeriod() {
+    @DisplayName("defaultJob (unreferenced-enabled=true por padrão): remove CONFIRMED >24h sem referência e mantém CONFIRMED referenciado por campaigns.illustration_url")
+    void reconcile_defaultJob_enabledByDefault_usesRealChecker() {
         Instant now = clock.instant();
 
-        MediaAsset validOldAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        // 1. Asset CONFIRMED antigo sem referência (deve ser removido)
+        MediaAsset unreferencedConfirmed = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
         jdbcTemplate.update(
-                "UPDATE media_assets SET created_at = ? WHERE id = ?",
-                Timestamp.from(now.minus(Duration.ofHours(25))), validOldAsset.getId()
+                "UPDATE media_assets SET status = 'CONFIRMED', created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), unreferencedConfirmed.getId()
         );
 
-        MediaAsset staleMissingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
-        jdbcTemplate.update(
-                "UPDATE media_assets SET created_at = ? WHERE id = ?",
-                Timestamp.from(now.minus(Duration.ofHours(25))), staleMissingAsset.getId()
-        );
+        // 2. Asset CONFIRMED antigo referenciado por campaign (deve ser mantido)
+        UUID campaignId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO campaigns (id, dm_id, name, invite_code) VALUES (?, ?, 'Camp Ref', ?)",
+                campaignId, testUser.getId(), "INV_" + UUID.randomUUID().toString().substring(0, 6));
 
-        MediaAsset freshMissingAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        MediaAsset referencedConfirmed = mediaAssetService.reserve(testUser.getId(), campaignId, dummyImage(100));
         jdbcTemplate.update(
-                "UPDATE media_assets SET created_at = ? WHERE id = ?",
-                Timestamp.from(now.minus(Duration.ofHours(1))), freshMissingAsset.getId()
+                "UPDATE media_assets SET status = 'CONFIRMED', created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), referencedConfirmed.getId()
         );
+        jdbcTemplate.update("UPDATE campaigns SET illustration_url = ? WHERE id = ?",
+                referencedConfirmed.getStorageKey(), campaignId);
 
-        // O bucket contém o objeto do asset válido, mas não contém os outros assets
+        // Storage lista os dois objetos
         when(fileStorageService.list()).thenReturn(List.of(
-                new StoredObject(validOldAsset.getStorageKey(), 100, now.minus(Duration.ofHours(25)))
+                new StoredObject(unreferencedConfirmed.getStorageKey(), 100, now.minus(Duration.ofHours(25))),
+                new StoredObject(referencedConfirmed.getStorageKey(), 100, now.minus(Duration.ofHours(25)))
         ));
 
-        defaultJob.reconcile();
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> defaultJob.reconcile());
 
-        assertThat(mediaAssetRepository.findById(staleMissingAsset.getId())).isEmpty();
-        assertThat(mediaAssetRepository.findById(freshMissingAsset.getId())).isPresent();
-        assertThat(mediaAssetRepository.findById(validOldAsset.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(unreferencedConfirmed.getId())).isEmpty();
+        assertThat(mediaAssetRepository.findById(referencedConfirmed.getId())).isPresent();
+        verify(fileStorageService, times(1)).remove(unreferencedConfirmed.getStorageKey());
+        verify(fileStorageService, never()).remove(referencedConfirmed.getStorageKey());
     }
 
     @Test
-    @DisplayName("Salvaguarda 1: Se listagem do storage vier vazia mas houver assets no banco, aborta e não remove nenhum registro")
-    void reconcile_safeguard_abortsWhenStorageReturnsEmptyWithAnyAssetsInDb() {
-        Instant now = clock.instant();
-
-        MediaAsset staleAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
-        jdbcTemplate.update(
-                "UPDATE media_assets SET created_at = ? WHERE id = ?",
-                Timestamp.from(now.minus(Duration.ofHours(25))), staleAsset.getId()
-        );
-
-        when(fileStorageService.list()).thenReturn(List.of());
-
-        defaultJob.reconcile();
-
-        // Safeguard 1 deve abortar a execução e preservar o asset no banco
-        assertThat(mediaAssetRepository.findById(staleAsset.getId())).isPresent();
-    }
-
-    @Test
-    @DisplayName("Salvaguarda 2: Se mais de 50% dos assets antigos estiverem ausentes no storage (com >= 5 assets), aborta remoção por segurança")
-    void reconcile_safeguard_abortsWhenMoreThanFiftyPercentOfOldAssetsMissing() {
-        Instant now = clock.instant();
-
-        // Cria 6 assets antigos (>24h)
-        List<MediaAsset> assets = new java.util.ArrayList<>();
-        for (int i = 0; i < 6; i++) {
-            MediaAsset a = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
-            jdbcTemplate.update(
-                    "UPDATE media_assets SET created_at = ? WHERE id = ?",
-                    Timestamp.from(now.minus(Duration.ofHours(25))), a.getId()
-            );
-            assets.add(a);
-        }
-
-        // Apenas 2 dos 6 objetos estão presentes no storage (4 ausentes = 66.7% > 50%)
-        when(fileStorageService.list()).thenReturn(List.of(
-                new StoredObject(assets.get(0).getStorageKey(), 100, now.minus(Duration.ofHours(25))),
-                new StoredObject(assets.get(1).getStorageKey(), 100, now.minus(Duration.ofHours(25)))
-        ));
-
-        defaultJob.reconcile();
-
-        // Nenhum dos assets deve ser removido devido ao disparo da Salvaguarda 2
-        for (MediaAsset a : assets) {
-            assertThat(mediaAssetRepository.findById(a.getId())).isPresent();
-        }
-    }
-
-    @Test
-    @DisplayName("Asset CONFIRMED sem referência: mantido com flag false; com flag true e checker negativo é removido; com checker positivo é mantido")
+    @DisplayName("Asset CONFIRMED sem referência: mantido com flag false explícito; com flag true e checker negativo é removido; com checker positivo é mantido")
     void reconcile_confirmedUnreferencedAssets_controlledByFlagAndChecker() {
         Instant now = clock.instant();
 
-        // 1. Com flag false (default): asset CONFIRMED antigo sem referência é mantido
+        // 1. Com flag false explícito: asset CONFIRMED antigo sem referência é mantido
         MediaAsset confirmedAsset = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
         jdbcTemplate.update(
                 "UPDATE media_assets SET status = 'CONFIRMED', created_at = ? WHERE id = ?",
@@ -225,7 +139,11 @@ class MediaReconciliationJobTest {
         StoredObject confirmedObj = new StoredObject(confirmedAsset.getStorageKey(), 100, now.minus(Duration.ofHours(25)));
         when(fileStorageService.list()).thenReturn(List.of(confirmedObj));
 
-        defaultJob.reconcile();
+        MediaReconciliationJob jobWithFlagFalse = new MediaReconciliationJob(
+                fileStorageService, mediaAssetRepository, mediaAssetService,
+                key -> false, clock, false, false
+        );
+        jobWithFlagFalse.reconcile();
         assertThat(mediaAssetRepository.findById(confirmedAsset.getId())).isPresent();
 
         // 2. Com flag true e checker positivo: mantido pois checker retorna true

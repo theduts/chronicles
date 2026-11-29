@@ -56,7 +56,6 @@ public class BestiaryService {
                 .movement(request.getMovement())
                 .attributes(request.getAttributes() != null ? request.getAttributes() : Map.of())
                 .abilities(request.getAbilities() != null ? request.getAbilities() : List.of())
-                .portraitUrl(request.getPortraitUrl())
                 .isOfficial(request.getCampaignId() == null && user.getRole() == Role.ROLE_ADMIN)
                 .build();
 
@@ -80,7 +79,6 @@ public class BestiaryService {
         if (request.getMovement() != null) monster.setMovement(request.getMovement());
         if (request.getAttributes() != null) monster.setAttributes(request.getAttributes());
         if (request.getAbilities() != null) monster.setAbilities(request.getAbilities());
-        if (request.getPortraitUrl() != null) monster.setPortraitUrl(request.getPortraitUrl());
 
         BestiaryMonster saved = bestiaryMonsterRepository.save(monster);
         return toResponse(saved);
@@ -108,7 +106,6 @@ public class BestiaryService {
                 .movement(monster.getMovement())
                 .attributes(monster.getAttributes())
                 .abilities(monster.getAbilities())
-                .portraitUrl(monster.getPortraitUrl())
                 .isOfficial(monster.getIsOfficial())
                 .campaignId(monster.getCampaignId())
                 .createdAt(monster.getCreatedAt())

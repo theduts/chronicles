@@ -77,6 +77,8 @@ class MediaCleanupJobTest {
     @AfterEach
     void tearDown() {
         if (testUser != null) {
+            jdbcTemplate.update("DELETE FROM campaign_lore WHERE campaign_id IN (SELECT id FROM campaigns WHERE dm_id = ?)", testUser.getId());
+            jdbcTemplate.update("DELETE FROM campaigns WHERE dm_id = ?", testUser.getId());
             jdbcTemplate.update("DELETE FROM media_upload_attempts WHERE user_id = ?", testUser.getId());
             jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id = ?", testUser.getId());
             userRepository.deleteById(testUser.getId());
@@ -88,7 +90,7 @@ class MediaCleanupJobTest {
     }
 
     @Test
-    @DisplayName("Com pending-enabled=false: remove tentativas com mais de 1h, mantém com menos de 1h e mantém asset PENDING de 25h sem chamar storage")
+    @DisplayName("Com pending-enabled=false explícito: remove tentativas com mais de 1h, mantém com menos de 1h e mantém asset PENDING de 25h sem chamar storage")
     void cleanup_flagFalse_removesStaleAttemptsAndKeepsStalePendingAssets() {
         Instant now = clock.instant();
 
@@ -111,12 +113,74 @@ class MediaCleanupJobTest {
                 Timestamp.from(now.minus(Duration.ofHours(25))), stalePendingAsset.getId()
         );
 
-        defaultJob.cleanup();
+        MediaCleanupJob jobWithPendingDisabled = new MediaCleanupJob(
+                mediaUploadAttemptRepository,
+                mediaAssetRepository,
+                mediaAssetService,
+                key -> false,
+                clock,
+                false
+        );
+        jobWithPendingDisabled.cleanup();
 
         assertThat(mediaUploadAttemptRepository.findById(staleAttemptId)).isEmpty();
         assertThat(mediaUploadAttemptRepository.findById(freshAttemptId)).isPresent();
         assertThat(mediaAssetRepository.findById(stalePendingAsset.getId())).isPresent();
         verify(fileStorageService, never()).remove(any());
+    }
+
+    @Test
+    @DisplayName("defaultJob (pending-enabled=true por padrão): remove PENDING >24h sem referência, mantém PENDING >24h referenciado por campaign_lore, mantém PENDING 23h e mantém CONFIRMED")
+    void cleanup_defaultJob_enabledByDefault_usesRealChecker() {
+        Instant now = clock.instant();
+
+        // Campanha para vincular lore
+        UUID campaignId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO campaigns (id, dm_id, name, invite_code) VALUES (?, ?, 'Camp Lore Clean', ?)",
+                campaignId, testUser.getId(), "INV_" + UUID.randomUUID().toString().substring(0, 6));
+
+        // 1. Asset PENDING com 25h sem referência (deve ser removido)
+        MediaAsset unreferencedStale = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), unreferencedStale.getId()
+        );
+
+        // 2. Asset PENDING com 25h referenciado por campaign_lore (deve ser mantido)
+        MediaAsset referencedStale = mediaAssetService.reserve(testUser.getId(), campaignId, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(25))), referencedStale.getId()
+        );
+        jdbcTemplate.update("INSERT INTO campaign_lore (id, campaign_id, title, category, image_url) VALUES (?, ?, 'Lore Ref', 'CONTO', ?)",
+                UUID.randomUUID(), campaignId, referencedStale.getStorageKey());
+
+        // 3. Asset PENDING recente (23h) (deve ser mantido)
+        MediaAsset freshPending = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofHours(23))), freshPending.getId()
+        );
+
+        // 4. Asset CONFIRMED antigo (deve ser mantido)
+        MediaAsset confirmed = mediaAssetService.reserve(testUser.getId(), null, dummyImage(100));
+        jdbcTemplate.update(
+                "UPDATE media_assets SET status = 'CONFIRMED', created_at = ? WHERE id = ?",
+                Timestamp.from(now.minus(Duration.ofDays(30))), confirmed.getId()
+        );
+
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        tx.executeWithoutResult(status -> defaultJob.cleanup());
+
+        assertThat(mediaAssetRepository.findById(unreferencedStale.getId())).isEmpty();
+        assertThat(mediaAssetRepository.findById(referencedStale.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(freshPending.getId())).isPresent();
+        assertThat(mediaAssetRepository.findById(confirmed.getId())).isPresent();
+
+        verify(fileStorageService, times(1)).remove(unreferencedStale.getStorageKey());
+        verify(fileStorageService, never()).remove(referencedStale.getStorageKey());
+        verify(fileStorageService, never()).remove(freshPending.getStorageKey());
+        verify(fileStorageService, never()).remove(confirmed.getStorageKey());
     }
 
     @Test
