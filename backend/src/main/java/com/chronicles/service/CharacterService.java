@@ -238,12 +238,19 @@ public class CharacterService {
 
     @Transactional
     public void deleteCharacter(UUID id, User user) {
-        Character character = characterRepository.findById(id)
+        com.chronicles.repository.CharacterOwnership ownership = characterRepository.findOwnershipById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));
 
-        if (!character.getUser().getId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
+        if (!ownership.getUserId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o proprietário pode remover o personagem");
         }
+
+        if (ownership.getCampaignId() != null) {
+            campaignRepository.findByIdForUpdate(ownership.getCampaignId());
+        }
+
+        Character character = characterRepository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Personagem não encontrado"));
 
         String portraitKey = character.getPortraitUrl();
         if (portraitKey != null && !portraitKey.isBlank()) {

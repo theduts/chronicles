@@ -30,6 +30,13 @@ public class ImageReferenceRegistry {
     private final JdbcTemplate jdbcTemplate;
 
     private enum ImageColumn {
+        CAMPAIGN_ILLUSTRATION(
+                "campaigns",
+                "illustration_url",
+                "campaign",
+                "SELECT id, id AS campaign_id, dm_id AS owner_id FROM campaigns WHERE illustration_url = ? FOR UPDATE",
+                "UPDATE campaigns SET illustration_url = NULL WHERE id = ? AND illustration_url = ?"
+        ),
         CHARACTER_PORTRAIT(
                 "characters",
                 "portrait_url",
@@ -57,13 +64,6 @@ public class ImageReferenceRegistry {
                 "chronicle",
                 "SELECT id, campaign_id, NULL FROM campaign_chronicles WHERE illustration_url = ? FOR UPDATE",
                 "UPDATE campaign_chronicles SET illustration_url = NULL WHERE id = ? AND illustration_url = ?"
-        ),
-        CAMPAIGN_ILLUSTRATION(
-                "campaigns",
-                "illustration_url",
-                "campaign",
-                "SELECT id, id AS campaign_id, dm_id AS owner_id FROM campaigns WHERE illustration_url = ? FOR UPDATE",
-                "UPDATE campaigns SET illustration_url = NULL WHERE id = ? AND illustration_url = ?"
         );
 
         final String tableName;
