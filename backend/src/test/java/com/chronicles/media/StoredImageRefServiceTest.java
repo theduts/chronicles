@@ -8,6 +8,7 @@ import com.chronicles.domain.User;
 import com.chronicles.repository.CampaignRepository;
 import com.chronicles.repository.MediaAssetRepository;
 import com.chronicles.repository.UserRepository;
+import com.chronicles.exception.CodedResponseStatusException;
 import com.chronicles.service.FileStorageService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -219,8 +220,12 @@ class StoredImageRefServiceTest {
 
         assertThatThrownBy(() -> txTemplate.execute(status ->
                 storedImageRefService.resolve(k2, k1, ImageScope.personal(userA.getId()))
-        )).isInstanceOf(ResponseStatusException.class)
-          .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST));
+        )).isInstanceOf(CodedResponseStatusException.class)
+          .satisfies(e -> {
+              CodedResponseStatusException ce = (CodedResponseStatusException) e;
+              assertThat(ce.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+              assertThat(ce.getCode()).isEqualTo(CodedResponseStatusException.IMAGE_REJECTED);
+          });
 
         // K1 continua existindo!
         assertThat(mediaAssetRepository.findByStorageKey(k1)).isPresent();
@@ -228,19 +233,22 @@ class StoredImageRefServiceTest {
     }
 
     @Test
-    @DisplayName("Data URL, URL externa e chave fora do formato STORAGE_KEY_PATTERN lançam 400")
+    @DisplayName("Data URL, URL externa e chave fora do formato STORAGE_KEY_PATTERN lançam 400 com IMAGE_REJECTED")
     void shouldRejectMalformedOrExternalKeys() {
         assertThatThrownBy(() -> txTemplate.execute(s ->
                 storedImageRefService.resolve("data:image/png;base64,AAA", null, ImageScope.personal(userA.getId()))
-        )).isInstanceOf(ResponseStatusException.class);
+        )).isInstanceOf(CodedResponseStatusException.class)
+          .satisfies(e -> assertThat(((CodedResponseStatusException) e).getCode()).isEqualTo(CodedResponseStatusException.IMAGE_REJECTED));
 
         assertThatThrownBy(() -> txTemplate.execute(s ->
                 storedImageRefService.resolve("https://cdn.example.com/x.png", null, ImageScope.personal(userA.getId()))
-        )).isInstanceOf(ResponseStatusException.class);
+        )).isInstanceOf(CodedResponseStatusException.class)
+          .satisfies(e -> assertThat(((CodedResponseStatusException) e).getCode()).isEqualTo(CodedResponseStatusException.IMAGE_REJECTED));
 
         assertThatThrownBy(() -> txTemplate.execute(s ->
                 storedImageRefService.resolve(UUID.randomUUID().toString().toUpperCase() + ".PNG", null, ImageScope.personal(userA.getId()))
-        )).isInstanceOf(ResponseStatusException.class);
+        )).isInstanceOf(CodedResponseStatusException.class)
+          .satisfies(e -> assertThat(((CodedResponseStatusException) e).getCode()).isEqualTo(CodedResponseStatusException.IMAGE_REJECTED));
     }
 
     @Test

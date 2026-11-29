@@ -367,7 +367,7 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
     } catch (err: any) {
       console.error('Erro ao criar crônica:', err);
       const data = err?.response?.data;
-      if (isDefinitiveReject(err) && data?.errors?.illustrationUrl) {
+      if (isDefinitiveReject(err) && (data?.errors?.illustrationUrl || data?.code === 'IMAGE_REJECTED')) {
         discardPendingCreateImage();
         setCreateChronicleImage({ key: null, url: null });
       }

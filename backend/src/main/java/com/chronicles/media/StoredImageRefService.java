@@ -2,6 +2,7 @@ package com.chronicles.media;
 
 import com.chronicles.domain.MediaAsset;
 import com.chronicles.domain.MediaAssetStatus;
+import com.chronicles.exception.CodedResponseStatusException;
 import com.chronicles.repository.MediaAssetRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -37,7 +38,7 @@ public class StoredImageRefService {
         String req = (requested == null || requested.isBlank()) ? null : requested.trim();
 
         if (req != null && !MediaAssetService.STORAGE_KEY_PATTERN.matcher(req).matches()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Imagem inválida ou já em uso. Envie a imagem novamente.");
+            throw new CodedResponseStatusException(HttpStatus.BAD_REQUEST, "Imagem inválida ou já em uso. Envie a imagem novamente.", CodedResponseStatusException.IMAGE_REJECTED);
         }
 
         if (Objects.equals(req, current)) {
@@ -59,7 +60,7 @@ public class StoredImageRefService {
             MediaAsset requestedAsset = mediaAssetRepository.findByStorageKeyForUpdate(req)
                     .filter(scope::accepts)
                     .filter(asset -> asset.getStatus() == MediaAssetStatus.PENDING)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Imagem inválida ou já em uso. Envie a imagem novamente."));
+                    .orElseThrow(() -> new CodedResponseStatusException(HttpStatus.BAD_REQUEST, "Imagem inválida ou já em uso. Envie a imagem novamente.", CodedResponseStatusException.IMAGE_REJECTED));
 
             requestedAsset.setStatus(MediaAssetStatus.CONFIRMED);
             requestedAsset.setConfirmedAt(clock.instant());

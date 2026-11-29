@@ -882,9 +882,18 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
     } catch (err: any) {
       console.error('Erro ao salvar NPC:', err);
       const data = err?.response?.data;
-      if (!editingNpc && isDefinitiveReject(err) && data?.errors?.portraitUrl) {
+      if (isDefinitiveReject(err) && (data?.errors?.portraitUrl || data?.code === 'IMAGE_REJECTED')) {
         discardPendingImage();
-        setNpcImage({ key: null, url: null });
+        if (editingNpc) {
+          const hadUserRemoved = npcImage.key === null && originalImageKey !== null;
+          if (!hadUserRemoved && originalImageKey) {
+            setNpcImage({ key: originalImageKey, url: editingNpc.portraitUrl ?? editingNpc.image ?? null });
+          } else {
+            setNpcImage({ key: null, url: null });
+          }
+        } else {
+          setNpcImage({ key: null, url: null });
+        }
       }
       if (data?.errors && typeof data.errors === 'object') {
         const errors = data.errors as Record<string, string>;

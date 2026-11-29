@@ -127,6 +127,7 @@ export default function CampaignsView({
   const [editCampLore, setEditCampLore] = useState('');
   const [editCampImage, setEditCampImage] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
   const [editOriginalImageKey, setEditOriginalImageKey] = useState<string | null>(null);
+  const [editOriginalImageUrl, setEditOriginalImageUrl] = useState<string | null>(null);
   const [editImageBusy, setEditImageBusy] = useState(false);
   const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
 
@@ -142,6 +143,7 @@ export default function CampaignsView({
     discardPendingEditImage();
     setEditCampImage({ key: null, url: null });
     setEditOriginalImageKey(null);
+    setEditOriginalImageUrl(null);
     setEditFieldErrors({});
     setSelectedCampaign(null);
   };
@@ -459,6 +461,7 @@ export default function CampaignsView({
     const initialUrl = camp.ilustracao || camp.illustrationUrl || camp.ilustration_url || null;
     setEditCampImage({ key: initialKey, url: initialUrl });
     setEditOriginalImageKey(initialKey);
+    setEditOriginalImageUrl(initialUrl);
     setEditFieldErrors({});
   };
 
@@ -525,9 +528,14 @@ export default function CampaignsView({
               showManagementErrorToast(error);
             }
             if (isDefinitiveReject(error)) {
-              if (data?.errors?.ilustracao || data?.errors?.illustrationKey) {
+              if (data?.errors?.ilustracao || data?.errors?.illustrationKey || data?.code === 'IMAGE_REJECTED') {
                 discardPendingEditImage();
-                setEditCampImage({ key: editOriginalImageKey, url: null });
+                const hadUserRemoved = editCampImage.key === null && editOriginalImageKey !== null;
+                if (!hadUserRemoved && editOriginalImageKey) {
+                  setEditCampImage({ key: editOriginalImageKey, url: editOriginalImageUrl });
+                } else {
+                  setEditCampImage({ key: null, url: null });
+                }
               }
             } else {
               queryClient.invalidateQueries({ queryKey: ['campaigns'] });
