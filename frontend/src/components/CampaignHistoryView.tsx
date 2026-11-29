@@ -49,7 +49,7 @@ import { useCampaignNpcs } from '../hooks/useNpcMutations';
 import { toRoman, formatDisplayDate } from './ChroniclesView';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
-import { deleteImage, isDefinitiveReject, keyFromUrl, releaseImage, releaseImageIfUnshared, uploadImage } from '../services/api/upload';
+import { deleteImage, isDefinitiveReject } from '../services/api/upload';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
 import ImageField from './ImageField';
 import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
@@ -142,8 +142,10 @@ interface PersonaItem {
   role?: string;
   description: string;
   image?: string;
+  imageKey?: string;
   isVisible?: boolean;
   npcId?: string;
+  data?: Record<string, any>;
 }
 
 // Initial Data (Empty for precise testing)
@@ -214,22 +216,26 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [isEditingStory, setIsEditingStory] = useState(false);
   const [editedStory, setEditedStory] = useState(storyText);
   const [isSavingStory, setIsSavingStory] = useState(false);
+  const [storyError, setStoryError] = useState<string | null>(null);
 
   const handleOpenStoryModal = () => {
     setEditedStory(storyText);
     setIsEditingStory(false);
+    setStoryError(null);
     setShowStoryModal(true);
   };
 
   const handleSaveStory = async () => {
     setIsSavingStory(true);
-    setStoryText(editedStory);
+    setStoryError(null);
     if (campaignId) {
       try {
         await api.patch(`/campaigns/${campaignId}/lore`, { lore: editedStory });
         queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+        setStoryText(editedStory);
+        setIsEditingStory(false);
         toast.success('História da campanha salva com sucesso!');
-      } catch (err) {
+      } catch (err: any) {
         // Fallback to full update
         try {
           await api.put(`/campaigns/${campaignId}`, {
@@ -241,18 +247,26 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
             lore: editedStory,
           });
           queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+          setStoryText(editedStory);
+          setIsEditingStory(false);
           toast.success('História da campanha salva com sucesso!');
-        } catch (fallbackErr) {
+        } catch (fallbackErr: any) {
           console.error('Erro ao salvar história da campanha:', fallbackErr);
-          toast.error('Erro ao persistir história da campanha.');
+          const errorPayload = fallbackErr?.response?.data || err?.response?.data;
+          const msg = errorPayload?.errors?.lore || errorPayload?.detail || 'Erro ao persistir história da campanha.';
+          setStoryError(msg);
+          toast.error(msg);
         }
+      } finally {
+        setIsSavingStory(false);
       }
     } else {
       localStorage.setItem('daemon_campaign_story', editedStory);
+      setStoryText(editedStory);
+      setIsEditingStory(false);
+      setIsSavingStory(false);
       toast.success('História salva localmente!');
     }
-    setIsSavingStory(false);
-    setIsEditingStory(false);
   };
 
   const getStoryPreview = (text: string, maxLength = 800) => {
@@ -356,8 +370,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
           role: (l.data?.role as string) || '',
           description: l.description || '',
           image: l.imageUrl || '',
+          imageKey: l.imageKey,
           isVisible: l.isVisible !== false,
           npcId: (l.data?.npcId as string) || undefined,
+          data: l.data,
         }));
 
       const existingNpcIds = new Set(lorePersonas.map((p) => p.npcId).filter(Boolean));
@@ -374,6 +390,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
           image: npc.portraitUrl || npc.image || '',
           isVisible: true,
           npcId: npc.id,
+          data: { npcId: npc.id },
         }));
 
       return [...lorePersonas, ...directPersonas];
@@ -629,76 +646,6 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     }
   };
 
-  // Helper for generic file upload
-  // Uploads ainda não persistidos, por campo (a identidade do setter é o campo). Só a key pendente pode ser apagada
-  // ao cancelar; a imagem antiga só sai depois que o servidor confirma o novo vínculo (WR-01).
-  const pendingUploads = useRef(new Map<(url: string) => void, string>());
-  const discardPendingUpload = (slot: (url: string) => void) => {
-    releaseImage(pendingUploads.current.get(slot));
-    pendingUploads.current.delete(slot);
-  };
-
-  // URLs de imagem de todos os outros itens carregados (lore, galeria, personas, crônicas, ilustração da campanha),
-  // sem o item `ownerId`. null = alguma fonte ainda não carregou: o chamador não deve liberar nada (WR-04).
-  const otherImageUrls = (ownerId?: string): (string | null | undefined)[] | null => {
-    if (campaignId && !(isLoreLoaded && isChroniclesLoaded && isNpcsLoaded)) return null;
-    const notOwner = (item: { id: string }) => item.id !== ownerId;
-    return [
-      activeCampaign?.ilustracao,
-      activeCampaign?.illustrationUrl,
-      ...dbLore.filter(notOwner).map((l) => l.imageUrl),
-      ...dbChronicles.map((c) => c.illustrationUrl || (c as any).ilustration_url),
-      ...personaNpcs.filter(notOwner).flatMap((n) => [n.portraitUrl, n.image]),
-      ...localPantheon.filter(notOwner).map((i) => i.image),
-      ...localFactions.filter(notOwner).map((i) => i.image),
-      ...localGeo.filter(notOwner).map((i) => i.image),
-      ...localMaps.filter(notOwner).map((i) => i.url),
-      ...localPersonas.filter(notOwner).map((i) => i.image),
-      ...localPhotos.filter(notOwner).map((i) => i.url),
-    ];
-  };
-
-  const imageSaveOptions = (
-    slot: (url: string) => void,
-    oldUrl: string | undefined,
-    newUrl: string | undefined,
-    ownerId?: string,
-  ) => {
-    const pendingKey = pendingUploads.current.get(slot);
-    pendingUploads.current.delete(slot);
-    const oldKey = keyFromUrl(oldUrl);
-    const newKey = keyFromUrl(newUrl);
-    const others = oldKey && oldKey !== newKey ? otherImageUrls(ownerId) : null;
-    return {
-      onSuccess: () => {
-        if (oldKey && oldKey !== newKey) releaseImageIfUnshared(oldUrl, others);
-        if (pendingKey && pendingKey !== newKey) releaseImage(pendingKey);
-      },
-      // Em timeout/queda o servidor pode ter aplicado o vínculo: só uma recusa definitiva libera a imagem nova.
-      onError: (error: unknown) => {
-        if (pendingKey && isDefinitiveReject(error)) releaseImage(pendingKey);
-      },
-    };
-  };
-
-  const handleGenericFileUpload = async (file: File, onUrl: (url: string) => void): Promise<boolean> => {
-    try {
-      const res = await uploadImage(file, campaignId);
-      if (res && res.url) {
-        discardPendingUpload(onUrl);
-        const key = res.key || keyFromUrl(res.url);
-        if (key) pendingUploads.current.set(onUrl, key);
-        onUrl(res.url);
-        toast.success('Imagem enviada com sucesso!');
-        return true;
-      }
-      toast.error('Resposta inesperada do servidor ao enviar a imagem.');
-    } catch (error) {
-      showApiErrorToast(error);
-    }
-    return false;
-  };
-
   // Map modal / edit states
   const [selectedMap, setSelectedMap] = useState<MapItem | null>(null);
   const [showDeleteMapConfirm, setShowDeleteMapConfirm] = useState(false);
@@ -723,8 +670,18 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
   const [showDeletePersonaConfirm, setShowDeletePersonaConfirm] = useState(false);
   const [editPersonaName, setEditPersonaName] = useState('');
   const [editPersonaTitle, setEditPersonaTitle] = useState('');
-  const [editPersonaImage, setEditPersonaImage] = useState('');
   const [editPersonaDescription, setEditPersonaDescription] = useState('');
+  const [editPersonaImageState, setEditPersonaImageState] = useState<{ key: string | null; url: string | null }>({ key: null, url: null });
+  const [editPersonaOriginalKey, setEditPersonaOriginalKey] = useState<string | null>(null);
+  const [editPersonaImageBusy, setEditPersonaImageBusy] = useState(false);
+  const [editPersonaFieldErrors, setEditPersonaFieldErrors] = useState<Record<string, string>>({});
+
+  const discardPendingPersonaImage = () => {
+    const discard = uploadKeyToDiscard(editPersonaOriginalKey, editPersonaImageState.key);
+    if (discard) {
+      deleteImage(discard).catch(() => undefined);
+    }
+  };
 
   // Import NPC states
   const [showImportNpcModal, setShowImportNpcModal] = useState(false);
@@ -769,7 +726,6 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         category: 'persona',
         title: npc.name,
         description: npc.description || '',
-        imageUrl: npc.portraitUrl || npc.image || '',
         isVisible: true,
         data: {
           title: `${npc.race || 'Desconhecido'} • ${npc.occupation || 'Sem papel'}`,
@@ -866,8 +822,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     if (selectedPersona) {
       setEditPersonaName(selectedPersona.name || '');
       setEditPersonaTitle(selectedPersona.title || '');
-      setEditPersonaImage(selectedPersona.image || '');
       setEditPersonaDescription(selectedPersona.description || '');
+      setEditPersonaImageState({ key: selectedPersona.imageKey ?? null, url: selectedPersona.image || null });
+      setEditPersonaOriginalKey(selectedPersona.imageKey ?? null);
+      setEditPersonaFieldErrors({});
     }
   }, [selectedPersona]);
 
@@ -897,6 +855,7 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       toast.error('Crie uma campanha antes para vincular esta persona!');
       return;
     }
+    discardPendingPersonaImage();
     const newPersona: PersonaItem = {
       id: `per-${Date.now()}`,
       name: '',
@@ -909,36 +868,66 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
     setSelectedPersona(newPersona);
   };
 
-  const handleSavePersona = (e?: React.FormEvent) => {
+  const handleSavePersona = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!selectedPersona) return;
+
+    const isLinked = Boolean(selectedPersona.data?.npcId || selectedPersona.npcId);
+
+    const effectiveKey = !isLinked
+      ? (editPersonaImageState.key !== undefined ? editPersonaImageState.key : (selectedPersona.imageKey ?? null))
+      : undefined;
 
     const updatedPersonaItem: PersonaItem = {
       ...selectedPersona,
       name: editPersonaName.trim() || selectedPersona.name || 'Nova Persona',
       title: editPersonaTitle.trim(),
-      image: editPersonaImage.trim() || selectedPersona.image,
+      image: !isLinked ? (editPersonaImageState.url || selectedPersona.image) : selectedPersona.image,
+      imageKey: !isLinked ? (effectiveKey ?? undefined) : undefined,
       description: editPersonaDescription.trim(),
     };
 
-    const imgOpts = imageSaveOptions(setEditPersonaImage, selectedPersona.image, updatedPersonaItem.image, selectedPersona.id);
     if (campaignId) {
       const isExisting = selectedPersona.id && !selectedPersona.id.startsWith('per-');
-      const payload = {
+      const payload: any = {
         category: 'persona',
         title: updatedPersonaItem.name,
         description: updatedPersonaItem.description,
-        imageUrl: updatedPersonaItem.image,
         isVisible: updatedPersonaItem.isVisible !== false,
         data: {
+          ...(selectedPersona.data || {}),
           title: updatedPersonaItem.title,
           role: updatedPersonaItem.role,
         },
       };
-      if (isExisting) {
-        updateLoreMutation.mutate({ loreId: selectedPersona.id, payload }, imgOpts);
-      } else {
-        createLoreMutation.mutate(payload, imgOpts);
+
+      if (!isLinked) {
+        payload.imageUrl = effectiveKey;
+      }
+
+      try {
+        if (isExisting) {
+          await updateLoreMutation.mutateAsync({ loreId: selectedPersona.id, payload });
+        } else {
+          await createLoreMutation.mutateAsync(payload);
+        }
+        setSelectedPersona(null);
+        setEditPersonaFieldErrors({});
+      } catch (err: any) {
+        console.error('Erro ao salvar persona:', err);
+        if (!isExisting && !isLinked && isDefinitiveReject(err)) {
+          discardPendingPersonaImage();
+        }
+        const data = err?.response?.data;
+        if (data?.errors && typeof data.errors === 'object') {
+          const errors = data.errors as Record<string, string>;
+          setEditPersonaFieldErrors(errors);
+          scrollFirstError('persona-field', errors, ['title', 'description', 'imageUrl', 'data']);
+        } else if (data?.detail) {
+          toast.error(data.detail);
+        } else {
+          toast.error('Erro ao salvar persona.');
+        }
       }
     } else {
       const exists = personas.some((p) => p.id === selectedPersona.id);
@@ -946,24 +935,18 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         ? personas.map((p) => (p.id === selectedPersona.id ? updatedPersonaItem : p))
         : [...personas, updatedPersonaItem];
       savePersonas(updatedList);
-      imgOpts.onSuccess();
+      setSelectedPersona(null);
     }
-    setSelectedPersona(null);
   };
 
   const handleDeletePersona = () => {
     if (!selectedPersona) return;
-    // Upload novo ainda não salvo é descartado primeiro; fechar por aqui não passa pelo onClose do modal (WR-05).
-    discardPendingUpload(setEditPersonaImage);
-    // A imagem só é liberada depois que a exclusão foi confirmada (ambíguo = não apaga).
-    const imageUrl = selectedPersona.image;
-    const others = otherImageUrls(selectedPersona.id);
+    discardPendingPersonaImage();
     if (campaignId && selectedPersona.id && !selectedPersona.id.startsWith('per-')) {
-      deleteLoreMutation.mutate(selectedPersona.id, { onSuccess: () => releaseImageIfUnshared(imageUrl, others) });
+      deleteLoreMutation.mutate(selectedPersona.id);
     } else {
       const updatedList = personas.filter((p) => p.id !== selectedPersona.id);
       savePersonas(updatedList);
-      releaseImageIfUnshared(imageUrl, others);
     }
     setSelectedPersona(null);
     setShowDeletePersonaConfirm(false);
@@ -3706,8 +3689,9 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
               {isEditingStory && editedStory !== storyText && (
                 <SaveButton
                   onClick={handleSaveStory}
-                  label="Salvar"
+                  label={isSavingStory ? "Salvando..." : "Salvar"}
                   variant="primary-ghost"
+                  disabled={isSavingStory || editedStory.length > TEXT_LIMITS.LONG}
                 />
               )}
             </div>
@@ -3722,10 +3706,22 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
               </label>
               <textarea
                 value={editedStory}
-                onChange={(e) => setEditedStory(e.target.value)}
-                className="w-full flex-1 bg-surface-container border border-outline-variant p-4 font-sans text-xs sm:text-sm leading-relaxed focus:outline-none focus:border-primary custom-scrollbar rounded-none text-on-surface resize-none min-h-[300px]"
+                maxLength={TEXT_LIMITS.LONG}
+                onChange={(e) => {
+                  setEditedStory(e.target.value);
+                  if (storyError) setStoryError(null);
+                }}
+                className={`w-full flex-1 bg-surface-container border ${storyError ? 'border-error' : 'border-outline-variant'} p-4 font-sans text-xs sm:text-sm leading-relaxed focus:outline-none focus:border-primary custom-scrollbar rounded-none text-on-surface resize-none min-h-[300px] ${editedStory.length >= TEXT_LIMITS.LONG ? '!text-error font-bold' : ''}`}
                 placeholder="Escreva a história completa da campanha aqui..."
               />
+              {storyError && (
+                <p role="alert" className="text-micro font-medium text-error mt-1">{storyError}</p>
+              )}
+              {editedStory.length >= TEXT_LIMITS.LONG && (
+                <div className="text-right mt-1 text-micro font-medium text-error">
+                  {limitReachedLabel(TEXT_LIMITS.LONG)}
+                </div>
+              )}
             </div>
           ) : (
             <div className="flex-1 overflow-y-auto custom-scrollbar pr-2 space-y-4 font-serif text-sm sm:text-base leading-relaxed text-on-surface select-text whitespace-pre-wrap">
@@ -3750,8 +3746,10 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
       <Modal
         isOpen={!!selectedPersona}
         onClose={() => {
-          discardPendingUpload(setEditPersonaImage);
+          if (editPersonaImageBusy) return;
+          discardPendingPersonaImage();
           setSelectedPersona(null);
+          setEditPersonaFieldErrors({});
         }}
         title={
           isDmUser
@@ -3777,12 +3775,14 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
                   onClick={() => setShowDeletePersonaConfirm(true)}
                   label="Remover"
                   variant="danger-ghost"
+                  disabled={editPersonaImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
                 />
               )}
               <SaveButton
                 type="submit"
-                label="Salvar"
+                label={createLoreMutation.isPending || updateLoreMutation.isPending ? "Salvando..." : "Salvar"}
                 variant="primary-ghost"
+                disabled={editPersonaImageBusy || createLoreMutation.isPending || updateLoreMutation.isPending}
               />
             </div>
           ) : null
@@ -3820,115 +3820,132 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
           </div>
         )}
 
-        {selectedPersona && isDmUser && (
-          <div className="space-y-4 text-xs font-sans">
-            {(editPersonaImage?.trim() || selectedPersona.image?.trim()) ? (
-              <div className="w-full bg-black/95 flex items-center justify-center p-2 overflow-hidden relative rounded-none border border-outline-variant/40 max-h-[36vh]">
-                <ImageWithFallback
-                  src={editPersonaImage.trim() || selectedPersona.image}
-                  alt={editPersonaName || 'Prévia da Persona'}
-                  className="max-w-full max-h-[32vh] object-contain mx-auto select-none"
-                  referrerPolicy="no-referrer"
-                />
-              </div>
-            ) : null}
+        {selectedPersona && isDmUser && (() => {
+          const isLinked = Boolean(selectedPersona.data?.npcId || selectedPersona.npcId);
+          const linkedNpcId = selectedPersona.data?.npcId || selectedPersona.npcId;
+          const linkedNpc = personaNpcs.find((n) => n.id === linkedNpcId);
+          const linkedNpcName = linkedNpc?.name || selectedPersona.name || 'NPC';
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
+          return (
+            <div className="space-y-4 text-xs font-sans">
+              {isLinked ? (
+                <div id="persona-field-imageUrl">
+                  <ImageField
+                    label="Retrato da Persona"
+                    variant="banner"
+                    editable={false}
+                    canRemove={false}
+                    showRemove={false}
+                    imageUrl={selectedPersona.image || null}
+                    emptyHeading="Sem imagem"
+                    removeActor="owner"
+                    onChange={() => {}}
+                  />
+                  <p className="text-xs text-on-surface-variant/80 italic mt-1.5 font-sans">
+                    Imagem do NPC {linkedNpcName}. Para trocá-la, edite o NPC.
+                  </p>
+                </div>
+              ) : !campaignId ? (
+                <div className="p-4 border border-outline-variant/40 bg-surface-container-low text-center text-xs text-on-surface-variant font-sans">
+                  Imagens exigem uma campanha selecionada.
+                </div>
+              ) : (
+                <div id="persona-field-imageUrl">
+                  <ImageField
+                    label="Retrato da Persona"
+                    variant="banner"
+                    campaignId={campaignId}
+                    imageKey={editPersonaImageState.key}
+                    imageUrl={editPersonaImageState.url}
+                    onChange={(key, url) => setEditPersonaImageState({ key, url })}
+                    removalMode="on-save"
+                    originalKey={editPersonaOriginalKey}
+                    emptyNote={editPersonaOriginalKey && editPersonaImageState.key === null ? "A imagem será apagada ao salvar." : undefined}
+                    canRemove={isDmUser}
+                    removeActor="owner"
+                    onBusyChange={setEditPersonaImageBusy}
+                    disabled={createLoreMutation.isPending || updateLoreMutation.isPending}
+                  />
+                  {editPersonaFieldErrors.imageUrl && (
+                    <p role="alert" className="text-micro font-medium text-error mt-1">{editPersonaFieldErrors.imageUrl}</p>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div id="persona-field-title">
+                  <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
+                    Nome da Persona *
+                  </label>
+                  <div className="w-full">
+                    <input
+                      type="text"
+                      required
+                      maxLength={TEXT_LIMITS.SHORT}
+                      value={editPersonaName}
+                      onChange={(e) => setEditPersonaName(e.target.value)}
+                      placeholder="Nome da persona"
+                      className={`w-full bg-surface-container border ${editPersonaFieldErrors.title ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editPersonaName.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
+                    />
+                    {editPersonaFieldErrors.title && (
+                      <p role="alert" className="text-micro font-medium text-error mt-1">{editPersonaFieldErrors.title}</p>
+                    )}
+                    {editPersonaName.length >= TEXT_LIMITS.SHORT && (
+                      <div className="text-right mt-1 text-micro font-medium text-error">
+                        {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
+                    Subtítulo / Título
+                  </label>
+                  <div className="w-full">
+                    <input
+                      type="text"
+                      maxLength={TEXT_LIMITS.SHORT}
+                      value={editPersonaTitle}
+                      onChange={(e) => setEditPersonaTitle(e.target.value)}
+                      placeholder="Ex: O Mestre dos Assassinos"
+                      className={`w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none ${editPersonaTitle.length >= TEXT_LIMITS.SHORT ? '!text-error font-bold' : ''}`}
+                    />
+                    {editPersonaTitle.length >= TEXT_LIMITS.SHORT && (
+                      <div className="text-right mt-1 text-micro font-medium text-error">
+                        {limitReachedLabel(TEXT_LIMITS.SHORT)}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div id="persona-field-description">
                 <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                  Nome da Persona
+                  Descrição
                 </label>
                 <div className="w-full">
-              <input
-                    type="text"
-                    required
-                    maxLength={50}
-                    value={editPersonaName}
-                    onChange={(e) => setEditPersonaName(e.target.value)}
-                    placeholder="Nome da persona"
-                    className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
+                  <textarea
+                    rows={3}
+                    maxLength={TEXT_LIMITS.DESCRIPTION}
+                    value={editPersonaDescription}
+                    onChange={(e) => setEditPersonaDescription(e.target.value)}
+                    placeholder="História e detalhes..."
+                    className={`w-full bg-surface-container border ${editPersonaFieldErrors.description ? 'border-error' : 'border-outline-variant'} text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar ${editPersonaDescription.length >= TEXT_LIMITS.DESCRIPTION ? '!text-error font-bold' : ''}`}
                   />
-              {editPersonaName.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
+                  {editPersonaFieldErrors.description && (
+                    <p role="alert" className="text-micro font-medium text-error mt-1">{editPersonaFieldErrors.description}</p>
+                  )}
+                  {editPersonaDescription.length >= TEXT_LIMITS.DESCRIPTION && (
+                    <div className="text-right mt-1 text-micro font-medium text-error">
+                      {limitReachedLabel(TEXT_LIMITS.DESCRIPTION)}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-              </div>
-
-              <div>
-                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                  Subtítulo / Título
-                </label>
-                <div className="w-full">
-              <input
-                    type="text"
-                    maxLength={50}
-                    value={editPersonaTitle}
-                    onChange={(e) => setEditPersonaTitle(e.target.value)}
-                    placeholder="Ex: O Mestre dos Assassinos"
-                    className="`${editPersonaTitle.length >= 50 ? '!text-red-500 focus:!text-red-500 !font-bold' : 'text-on-surface'} w-full bg-surface-container border border-outline-variant  text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none`"
-                  />
-              {editPersonaTitle.length >= 50 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (50)
-                </div>
-              )}
-            </div>
               </div>
             </div>
-
-            {/* Persona Image Field */}
-            <div>
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Imagem da Persona (URL ou Upload)
-              </label>
-              <div className="flex gap-2 items-center">
-                <input
-                  type="text"
-                  placeholder="https://... ou faça upload"
-                  value={editPersonaImage.startsWith('data:image') ? '[Imagem carregada via upload]' : editPersonaImage}
-                  onChange={(e) => setEditPersonaImage(e.target.value)}
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none"
-                />
-                <label className="px-3 py-2.5 bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-xs font-sans font-bold uppercase tracking-wider transition-all cursor-pointer shrink-0 flex items-center gap-1.5">
-                  <Upload className="w-3.5 h-3.5 text-primary" />
-                  <span>Upload</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) handleGenericFileUpload(file, setEditPersonaImage);
-                    }}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-            </div>
-
-            <div>
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Descrição
-              </label>
-              <div className="w-full">
-              <textarea
-                  rows={3}
-                  maxLength={300}
-                  value={editPersonaDescription}
-                  onChange={(e) => setEditPersonaDescription(e.target.value)}
-                  placeholder="História e detalhes..."
-                  className="w-full bg-surface-container border border-outline-variant text-on-surface text-xs px-3.5 py-2.5 focus:outline-none focus:border-primary rounded-none resize-none custom-scrollbar"
-                />
-              {editPersonaDescription.length >= 300 && (
-                <div className="text-right mt-1 text-micro font-medium text-red-500/80">
-                  Limite atingido (300)
-                </div>
-              )}
-            </div>
-            </div>
-          </div>
-        )}
+          );
+        })()}
       </Modal>
 
       {/* Delete Persona Confirmation Modal */}
