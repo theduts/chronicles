@@ -165,8 +165,17 @@ public class MediaAssetService {
         if (asset == null) {
             return;
         }
-        mediaAssetRepository.delete(asset);
-        removeObjectAfterCommit(asset.getStorageKey());
+        java.util.Optional<MediaAsset> opt = mediaAssetRepository.findByStorageKeyForUpdate(asset.getStorageKey());
+        if (opt.isEmpty()) {
+            return;
+        }
+        MediaAsset locked = opt.get();
+        if (asset.getStatus() == MediaAssetStatus.PENDING && locked.getStatus() == MediaAssetStatus.CONFIRMED) {
+            log.info("Asset {} foi confirmado concorrentemente; cancelando remoção", asset.getStorageKey());
+            return;
+        }
+        mediaAssetRepository.delete(locked);
+        removeObjectAfterCommit(locked.getStorageKey());
     }
 
     @Transactional
