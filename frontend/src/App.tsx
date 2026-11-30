@@ -25,7 +25,8 @@ import { AnimatePresence } from 'motion/react';
 import ToastProvider from './components/ui/ToastProvider';
 import { toast } from 'sonner';
 import { showApiErrorToast } from './hooks/useApiErrorToast';
-import { useReceivedInvites, INVITES_KEY } from './hooks/useInvites';
+import { useUnreadNotificationCount, NOTIFICATIONS_KEY } from './hooks/useNotifications';
+import { unreadBadgeLabel } from './utils/notifications';
 import CountBadge from './components/common/CountBadge';
 
 // Verificações de acesso perdido em andamento por campanha: várias requisições falhando juntas
@@ -127,14 +128,14 @@ function MainApp() {
   const activeCampaignIdRef = useRef('');
   const userRoleRef = useRef<'player' | 'dm'>(userRole);
 
-  // Convites recebidos pendentes: alimentam o badge do ícone do usuário (sem badge ao carregar ou em erro)
-  const receivedInvitesQuery = useReceivedInvites(!!token && !!user);
-  const pendingInviteCount = receivedInvitesQuery.isSuccess ? receivedInvitesQuery.data.length : 0;
+  // Notificações não lidas: alimentam o badge do ícone do usuário (sem badge ao carregar ou em erro)
+  const unreadCountQuery = useUnreadNotificationCount(!!token && !!user);
+  const unreadNotificationCount = unreadCountQuery.isSuccess ? unreadCountQuery.data.unreadCount : 0;
 
-  // Abrir Configurações atualiza os convites (D-07)
+  // Abrir Configurações atualiza as notificações (D-07)
   const openSettings = () => {
     setIsSettingsOpen(true);
-    queryClient.invalidateQueries({ queryKey: INVITES_KEY });
+    queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
   };
 
   // Campaign State fetched from backend REST API
@@ -466,7 +467,7 @@ function MainApp() {
         user={currentUserSafe}
         onOpenSettings={openSettings}
         onToggleRole={handleToggleRole}
-        pendingInvites={pendingInviteCount}
+        unreadNotifications={unreadNotificationCount}
       />
 
       {/* Main Column Wrapper */}
@@ -499,7 +500,7 @@ function MainApp() {
               <span className="material-symbols-outlined text-2xl">
                 account_circle
               </span>
-              <CountBadge count={pendingInviteCount} />
+              <CountBadge count={unreadNotificationCount} srLabel={unreadBadgeLabel} />
             </span>
           </button>
         </header>

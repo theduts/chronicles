@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { ActiveScreen } from '../types';
 import ViewRoleToggle from './ViewRoleToggle';
 import CountBadge from './common/CountBadge';
+import { unreadBadgeLabel } from '../utils/notifications';
 
 interface SidebarProps {
   activeScreen: ActiveScreen;
@@ -12,8 +13,8 @@ interface SidebarProps {
   user: { name: string; email: string; role?: 'player' | 'dm' };
   onOpenSettings: () => void;
   onToggleRole?: () => void;
-  /** Convites recebidos pendentes; 0 (ou carregando/erro) não mostra badge. */
-  pendingInvites?: number;
+  /** Notificações não lidas; 0, carregando ou erro não mostra badge. */
+  unreadNotifications?: number;
 }
 
 export default function Sidebar({
@@ -25,7 +26,7 @@ export default function Sidebar({
   user,
   onOpenSettings,
   onToggleRole,
-  pendingInvites = 0,
+  unreadNotifications = 0,
 }: SidebarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -183,7 +184,7 @@ export default function Sidebar({
             <span className="material-symbols-outlined text-xl shrink-0">
               account_circle
             </span>
-            <CountBadge count={pendingInvites} />
+            <CountBadge count={unreadNotifications} srLabel={unreadBadgeLabel} />
           </span>
           {!collapsed && (
             <div className="flex flex-col min-w-0">
