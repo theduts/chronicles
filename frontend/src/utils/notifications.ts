@@ -56,6 +56,24 @@ export function composeNotificationMessage(item: NotificationItem): MessageSegme
     ];
   }
 
+  if (item.type === 'INVITE_DECLINED') {
+    return [
+      { text: actor, emphasis: 'name' },
+      { text: ' recusou o convite para a campanha ' },
+      { text: campaign, emphasis: 'proper' },
+      { text: '.' },
+    ];
+  }
+
+  if (item.type === 'PLAYER_JOINED') {
+    return [
+      { text: actor, emphasis: 'name' },
+      { text: ' entrou na campanha ' },
+      { text: campaign, emphasis: 'proper' },
+      { text: '.' },
+    ];
+  }
+
   return [
     { text: 'Nova atividade na campanha ' },
     { text: campaign, emphasis: 'proper' },

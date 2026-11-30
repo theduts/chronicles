@@ -152,6 +152,8 @@ public class CampaignInviteService {
         invite.setRespondedAt(clock.instant());
         campaignInviteRepository.save(invite);
 
+        notificationService.deleteInviteReceived(invite.getId());
+
         adminAuditLogger.logIfForeignAdmin("CANCEL_INVITE", actor, campaign, invite.getInvitee().getId());
     }
 
@@ -226,6 +228,10 @@ public class CampaignInviteService {
         invite.setStatus(CampaignInviteStatus.DECLINED);
         invite.setRespondedAt(clock.instant());
         campaignInviteRepository.save(invite);
+
+        UUID dmId = invite.getCampaign().getDm().getId();
+        notificationService.markInviteReceivedRead(user.getId(), invite.getCampaign().getId());
+        notificationService.notify(NotificationType.INVITE_DECLINED, dmId, user.getId(), invite.getCampaign().getId(), inviteId);
     }
 
     /**
@@ -237,6 +243,7 @@ public class CampaignInviteService {
         // Trava a linha da campanha antes de contar: aceites e joins simultâneos não passam de 10 jogadores (D-22).
         Campaign locked = campaignRepository.findByIdForUpdate(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
+        UUID dmId = locked.getDm().getId();
 
         if (campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId())) {
             campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
@@ -257,5 +264,6 @@ public class CampaignInviteService {
         // Qualquer convite PENDING do par (campanha, usuário) fica ACCEPTED (D-23).
         campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
         notificationService.markInviteReceivedRead(user.getId(), campaignId);
+        notificationService.notify(NotificationType.PLAYER_JOINED, dmId, user.getId(), campaignId, null);
     }
 }
