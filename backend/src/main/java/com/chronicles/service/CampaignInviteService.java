@@ -37,6 +37,7 @@ public class CampaignInviteService {
     private final UserRepository userRepository;
     private final AdminAuditLogger adminAuditLogger;
     private final InviteRateLimitService inviteRateLimitService;
+    private final NotificationService notificationService;
     private final Clock clock;
 
     /**
@@ -101,13 +102,15 @@ public class CampaignInviteService {
         // PENDING expirado vira CANCELLED antes do INSERT, para não violar o índice único parcial.
         campaignInviteRepository.cancelExpiredPending(campaignId, invitee.getId(), now.minus(INVITE_TTL), now);
 
-        campaignInviteRepository.save(CampaignInvite.builder()
+        CampaignInvite saved = campaignInviteRepository.save(CampaignInvite.builder()
                 .campaign(campaign)
                 .invitee(invitee)
                 .invitedBy(actor)
                 .status(CampaignInviteStatus.PENDING)
                 .createdAt(now)
                 .build());
+
+        notificationService.notify(NotificationType.INVITE_RECEIVED, invitee.getId(), actor.getId(), campaignId, saved.getId());
 
         return InviteSentResponse.uniform();
     }
@@ -237,6 +240,7 @@ public class CampaignInviteService {
 
         if (campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId())) {
             campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
+            notificationService.markInviteReceivedRead(user.getId(), campaignId);
             return;
         }
 
@@ -252,5 +256,6 @@ public class CampaignInviteService {
 
         // Qualquer convite PENDING do par (campanha, usuário) fica ACCEPTED (D-23).
         campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
+        notificationService.markInviteReceivedRead(user.getId(), campaignId);
     }
 }

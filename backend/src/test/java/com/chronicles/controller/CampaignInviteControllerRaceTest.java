@@ -22,7 +22,7 @@ class CampaignInviteControllerRaceTest {
     private RuntimeException failure;
 
     /** Subclasse em vez de mock: o Mockito não instrumenta classes concretas nesta JVM. */
-    private final CampaignInviteService service = new CampaignInviteService(null, null, null, null, null, null, null) {
+    private final CampaignInviteService service = new CampaignInviteService(null, null, null, null, null, null, null, null) {
         @Override
         public InviteSentResponse invite(UUID campaignId, String rawEmail, User actor) {
             throw failure;

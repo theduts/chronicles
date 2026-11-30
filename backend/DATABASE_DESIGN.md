@@ -22,8 +22,9 @@ Fonte da verdade: `backend/src/main/resources/db/migration/`. **Toda alteração
 | V11 | `V11__create_campaign_invites_and_attempt_counters.sql` | Tabelas `campaign_invites`, `join_attempts` e `invite_attempts` (convites e segurança). |
 | V12 | `V12__create_media_assets_and_upload_attempts.sql` | Tabelas `media_assets` (pipeline único e entrega pública de mídia) e `media_upload_attempts` (rate limiting de upload). Ver seção 15. |
 | V13 | `V13__image_keys_cleanup_and_bestiary_portrait_drop.sql` | Limpeza do JSONB (remove portraitUrl), normalização das 5 colunas de imagem para storage_key, confirmação de assets em uso, índices parciais e remoção de `portrait_url` do Bestiário. Ver seção 16. |
+| V14 | `V14__create_notifications.sql` | Nova tabela `notifications` (notificações com recipient, tipo, campanha, ator, ref_id e índices). Ver seção 17. |
 
-> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V13** estão consolidados nas seções 14, 15 e 16 e nas notas "Atualizado em Vx" de cada seção.
+> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V14** estão consolidados nas seções 14, 15, 16 e 17 e nas notas "Atualizado em Vx" de cada seção.
 
 ---
 
@@ -770,6 +771,56 @@ CREATE INDEX idx_media_upload_attempts_user_created ON media_upload_attempts (us
    - O Bestiário não possui campo de imagem na API/UI; a coluna legada `portrait_url` da tabela `bestiary_monsters` foi excluída (`DROP COLUMN IF EXISTS portrait_url`).
 4. **Índices Parciais para Verificação de Referências:**
    - Criação de 5 índices parciais (`WHERE column IS NOT NULL`) nas colunas de imagem para otimizar as consultas dos jobs de reconciliação e deleção.
+
+---
+
+## 17. Sistema de Notificações (Migration V14)
+
+### Decisões e Justificativas:
+1. **Estrutura de Linha por Destinatário (`recipient_user_id`):**
+   - Cada notificação gera exatamente uma linha para o usuário de destino. O escopo de leitura e contagem é sempre `recipient_user_id = :uid`, garantindo isolamento total (anti-IDOR).
+2. **Tipos e Validação (`chk_notifications_type`):**
+   - Suporte aos 9 tipos do sistema: `INVITE_RECEIVED`, `INVITE_DECLINED`, `PLAYER_JOINED`, `PLAYER_LEFT`, `PLAYER_REMOVED`, `REVIEW_REQUESTED`, `REVIEW_APPROVED`, `REVIEW_REJECTED`, `PORTRAIT_REMOVED`.
+3. **Integridade de Leitura (`chk_notifications_read_at`):**
+   - `CONSTRAINT chk_notifications_read_at CHECK ((read AND read_at IS NOT NULL) OR (NOT read AND read_at IS NULL))` assegura que `read = true` sempre tem timestamp de leitura e `read = false` nunca possui.
+4. **Relacionamentos e Cascata:**
+   - `recipient_user_id REFERENCES users(id) ON DELETE CASCADE`: exclusão da conta apaga suas notificações.
+   - `campaign_id REFERENCES campaigns(id) ON DELETE CASCADE`: exclusão de campanha limpa os avisos vinculados.
+   - `actor_user_id REFERENCES users(id) ON DELETE SET NULL`: exclusão de um ator preserva a notificação como anônima ("Um usuário").
+   - `ref_id UUID NULL`: sem FK direta no banco, pois pode apontar para convite, ticket ou personagem dependendo do tipo.
+5. **Estratégia de Índices:**
+   - `idx_notifications_recipient_read ON notifications (recipient_user_id, read, created_at DESC, id DESC)` otimiza queries de paginação e contagem não lida.
+   - `idx_notifications_campaign`, `idx_notifications_actor`, `idx_notifications_created_at`.
+   - `idx_notifications_read_at ON notifications (read_at) WHERE read`: índice parcial para o job de expurgo diário.
+
+### DDL Aprovado:
+```sql
+CREATE TABLE notifications (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    recipient_user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    type VARCHAR(40) NOT NULL,
+    campaign_id UUID NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    actor_user_id UUID NULL REFERENCES users(id) ON DELETE SET NULL,
+    ref_id UUID NULL,
+    read BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    read_at TIMESTAMPTZ NULL,
+    CONSTRAINT chk_notifications_type CHECK (type IN (
+        'INVITE_RECEIVED', 'INVITE_DECLINED',
+        'PLAYER_JOINED', 'PLAYER_LEFT', 'PLAYER_REMOVED',
+        'REVIEW_REQUESTED', 'REVIEW_APPROVED', 'REVIEW_REJECTED',
+        'PORTRAIT_REMOVED'
+    )),
+    CONSTRAINT chk_notifications_read_at CHECK ((read AND read_at IS NOT NULL) OR (NOT read AND read_at IS NULL))
+);
+
+CREATE INDEX idx_notifications_recipient_read ON notifications (recipient_user_id, read, created_at DESC, id DESC);
+CREATE INDEX idx_notifications_campaign ON notifications (campaign_id);
+CREATE INDEX idx_notifications_actor ON notifications (actor_user_id);
+CREATE INDEX idx_notifications_created_at ON notifications (created_at);
+CREATE INDEX idx_notifications_read_at ON notifications (read_at) WHERE read;
+```
+
 
 
 
