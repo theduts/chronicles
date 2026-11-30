@@ -8,10 +8,11 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/notifications")
@@ -23,14 +24,31 @@ public class NotificationController {
     private final NotificationService notificationService;
 
     @GetMapping
-    @Operation(summary = "Lista as notificações visíveis do usuário logado")
-    public NotificationPageResponse list(@AuthenticationPrincipal User user) {
-        return notificationService.list(user);
+    @Operation(summary = "Lista as notificações visíveis do usuário logado com paginação por cursor")
+    public NotificationPageResponse list(
+            @AuthenticationPrincipal User user,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer size) {
+        return notificationService.list(user, cursor, size);
     }
 
     @GetMapping("/unread-count")
     @Operation(summary = "Retorna a contagem de notificações não lidas do usuário logado")
     public UnreadCountResponse unreadCount(@AuthenticationPrincipal User user) {
         return notificationService.unreadCount(user);
+    }
+
+    @PatchMapping("/{id}/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Marca uma notificação informativa como lida")
+    public void markRead(@PathVariable UUID id, @AuthenticationPrincipal User user) {
+        notificationService.markInformationalRead(id, user);
+    }
+
+    @PostMapping("/read-all")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Marca todas as notificações informativas não lidas do usuário como lidas")
+    public void markAllRead(@AuthenticationPrincipal User user) {
+        notificationService.markAllInformationalRead(user);
     }
 }
