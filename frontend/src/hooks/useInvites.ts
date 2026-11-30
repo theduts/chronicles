@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
+import { NOTIFICATIONS_KEY } from './useNotifications';
 
 export interface ReceivedInvite {
   id: string;
@@ -10,6 +11,11 @@ export interface ReceivedInvite {
   createdAt: string;
   expiresAt: string;
 }
+
+export type InviteActionTarget = {
+  id: string;
+  campaignName: string;
+};
 
 export const INVITES_KEY = ['invites'] as const;
 
@@ -59,7 +65,7 @@ function handleInviteError(err: any, invalidate: () => void) {
 export function useAcceptInvite() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (invite: ReceivedInvite) => {
+    mutationFn: async (invite: InviteActionTarget) => {
       await api.post(`/invites/${invite.id}/accept`);
       return invite;
     },
@@ -68,9 +74,13 @@ export function useAcceptInvite() {
       queryClient.invalidateQueries({ queryKey: ['campaigns'] });
       queryClient.invalidateQueries({ queryKey: ['campaigns-for-character'] });
       queryClient.invalidateQueries({ queryKey: INVITES_KEY });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
     },
     onError: (err: any) =>
-      handleInviteError(err, () => queryClient.invalidateQueries({ queryKey: INVITES_KEY })),
+      handleInviteError(err, () => {
+        queryClient.invalidateQueries({ queryKey: INVITES_KEY });
+        queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+      }),
   });
 }
 
@@ -78,15 +88,20 @@ export function useAcceptInvite() {
 export function useDeclineInvite() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (invite: ReceivedInvite) => {
+    mutationFn: async (invite: InviteActionTarget) => {
       await api.post(`/invites/${invite.id}/decline`);
       return invite;
     },
     onSuccess: () => {
       toast.info('Convite recusado');
       queryClient.invalidateQueries({ queryKey: INVITES_KEY });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
     },
     onError: (err: any) =>
-      handleInviteError(err, () => queryClient.invalidateQueries({ queryKey: INVITES_KEY })),
+      handleInviteError(err, () => {
+        queryClient.invalidateQueries({ queryKey: INVITES_KEY });
+        queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+      }),
   });
 }
+

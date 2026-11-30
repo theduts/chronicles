@@ -3,14 +3,12 @@ import { toast } from 'sonner';
 import { Character, Note } from '../types';
 import { AnimatePresence } from 'motion/react';
 import ModalOverlay from './common/ModalOverlay';
-import { User, Mail, Lock, Sun, Moon, X, Check, Shield, AlertTriangle, HelpCircle, Loader2 } from 'lucide-react';
+import { User, Mail, Lock, Sun, Moon, X, Check, Shield, AlertTriangle, HelpCircle } from 'lucide-react';
 import Toggle from './Toggle';
 import { useMyReviewTickets } from '../hooks/useReviewTickets';
 import { ReviewTicketStatusBadge, formatTicketDate } from './ReviewTicketDiff';
 import ReviewTicketModal from './ReviewTicketModal';
-import { useReceivedInvites, useAcceptInvite, useDeclineInvite } from '../hooks/useInvites';
-import { ActionButton } from './ActionButtons';
-import CountBadge from './common/CountBadge';
+import NotificationsBox from './NotificationsBox';
 
 interface SettingsViewProps {
   isOpen: boolean;
@@ -21,6 +19,7 @@ interface SettingsViewProps {
   onUpdateUser: (user: { name: string; email: string; role?: 'player' | 'dm' }) => void;
   isDarkMode: boolean;
   setIsDarkMode: (val: boolean) => void;
+  onReviewRequest?: (campaignId: string) => void;
 }
 
 export default function SettingsView({
@@ -32,6 +31,7 @@ export default function SettingsView({
   onUpdateUser,
   isDarkMode,
   setIsDarkMode,
+  onReviewRequest,
 }: SettingsViewProps) {
   // Read theme and settings directly from localStorage or default
 
@@ -57,21 +57,7 @@ export default function SettingsView({
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const selectedTicket = reviewTickets.find((t) => t.id === selectedTicketId) ?? null;
 
-  // Convites recebidos de Mestres (aceitar mantém a modal aberta, D-09)
-  const {
-    data: receivedInvites = [],
-    isLoading: isLoadingInvites,
-    isError: isInvitesError,
-    isSuccess: isInvitesSuccess,
-  } = useReceivedInvites(isOpen);
-  const acceptInvite = useAcceptInvite();
-  const declineInvite = useDeclineInvite();
-  // O spinner mostra a linha da última chamada, mas os botões de TODAS as linhas travam enquanto qualquer aceite
-  // ou recusa está pendente: `variables` guarda só a última chamada, e destravar a linha anterior permitiria
-  // clique duplo enquanto a requisição dela ainda está em andamento (IN-06).
-  const anyInviteActionPending = acceptInvite.isPending || declineInvite.isPending;
-  const acceptingId = acceptInvite.isPending ? acceptInvite.variables?.id : undefined;
-  const decliningId = declineInvite.isPending ? declineInvite.variables?.id : undefined;
+
 
   if (!isOpen) return null;
 
@@ -147,75 +133,8 @@ export default function SettingsView({
             {/* Left Column (8 cols): Interactive Controls */}
             <div className="lg:col-span-7 space-y-8">
 
-              {/* Subsection: Convites recebidos */}
-              <section className="space-y-4 bg-surface-container-low border border-outline-variant/40 p-5 rounded-none">
-                <h4 className="font-serif text-base text-primary tracking-widest uppercase flex items-center gap-2">
-                  <Mail className="w-4.5 h-4.5 text-primary" />
-                  Convites
-                  <CountBadge count={isInvitesSuccess ? receivedInvites.length : 0} inline />
-                </h4>
-                {isLoadingInvites ? (
-                  <p className="text-caption text-on-surface-variant italic">Consultando os convites...</p>
-                ) : isInvitesError ? (
-                  <p className="text-xs text-on-surface-variant leading-relaxed">
-                    Não foi possível carregar os convites. Tente novamente em instantes.
-                  </p>
-                ) : receivedInvites.length === 0 ? (
-                  <div className="space-y-1">
-                    <p className="text-xs font-bold text-on-surface leading-relaxed">Nenhum convite no momento</p>
-                    <p className="text-xs text-on-surface-variant leading-relaxed">
-                      Quando um Mestre convidar você para uma campanha, o convite aparece aqui.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    {receivedInvites.map((invite) => {
-                      const isAccepting = acceptingId === invite.id;
-                      const isDeclining = decliningId === invite.id;
-                      return (
-                      <div
-                        key={invite.id}
-                        className="bg-background/60 border border-outline-variant/20 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
-                      >
-                        <div className="min-w-0 space-y-1">
-                          <p className="font-serif text-xs font-bold truncate" title={invite.campaignName}>
-                            {invite.campaignName}
-                          </p>
-                          <p
-                            className="font-sans text-micro font-bold uppercase tracking-widest text-on-surface-variant truncate"
-                            title={`Convite de ${invite.dmName}`}
-                          >
-                            Convite de {invite.dmName}
-                          </p>
-                        </div>
-                        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
-                          <ActionButton
-                            icon={isDeclining ? <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" /> : X}
-                            label="Recusar"
-                            variant="outline"
-                            size="sm"
-                            hideLabelOnMobile={false}
-                            className="flex-1 sm:flex-none"
-                            disabled={anyInviteActionPending}
-                            onClick={() => declineInvite.mutate(invite)}
-                          />
-                          <ActionButton
-                            icon={isAccepting ? <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" /> : Check}
-                            label="Aceitar"
-                            variant="primary"
-                            size="sm"
-                            hideLabelOnMobile={false}
-                            className="flex-1 sm:flex-none"
-                            disabled={anyInviteActionPending}
-                            onClick={() => acceptInvite.mutate(invite)}
-                          />
-                        </div>
-                      </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </section>
+              {/* Subsection: Notificações */}
+              <NotificationsBox isOpen={isOpen} onReview={onReviewRequest} />
 
               {/* Subsection: Aparência Visual (Theme Toggle) */}
               <section className="space-y-4 bg-surface-container-low border border-outline-variant/40 p-5 rounded-none">
