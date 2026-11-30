@@ -27,7 +27,28 @@ import { toast } from 'sonner';
 import { showApiErrorToast } from './hooks/useApiErrorToast';
 import { useUnreadNotificationCount, NOTIFICATIONS_KEY } from './hooks/useNotifications';
 import { unreadBadgeLabel } from './utils/notifications';
+import { usePendingReviewCount, pendingReviewBadgeLabel } from './hooks/useReviewTickets';
+import { useViewModeMutation } from './hooks/useViewModeMutation';
 import CountBadge from './components/common/CountBadge';
+
+export async function fetchCampaignsForRole(role: 'player' | 'dm'): Promise<Campaign[]> {
+  const response = await api.get<any[]>('/campaigns', {
+    params: { role },
+  });
+  return response.data.map((c) => ({
+    id: String(c.id),
+    name: c.name,
+    dmName: c.dmName || '',
+    players: Array.isArray(c.players) ? c.players : [],
+    subtitulo: c.subtitulo,
+    universo: c.universo,
+    lore: c.lore,
+    ilustracao: c.ilustracao || c.illustrationUrl,
+    illustrationUrl: c.illustrationUrl || c.ilustracao,
+    inviteCode: c.inviteCode,
+    isDm: c.isDm,
+  }));
+}
 
 // Verificações de acesso perdido em andamento por campanha: várias requisições falhando juntas
 // consultam a lista uma única vez (D-15).
@@ -138,27 +159,75 @@ function MainApp() {
     queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
   };
 
+  const { setViewMode } = useViewModeMutation();
+  const [charactersViewKey, setCharactersViewKey] = useState(0);
+  const [pendingScrollToCentral, setPendingScrollToCentral] = useState(false);
+
+  useEffect(() => {
+    if (!pendingScrollToCentral || activeScreen !== 'characters') {
+      return;
+    }
+
+    let attempts = 0;
+    const interval = setInterval(() => {
+      attempts++;
+      const el = document.getElementById('central-de-solicitacoes');
+      if (el) {
+        clearInterval(interval);
+        setPendingScrollToCentral(false);
+        const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ block: 'start', behavior: prefersReducedMotion ? 'auto' : 'smooth' });
+        el.focus({ preventScroll: true });
+      } else if (attempts >= 15) {
+        clearInterval(interval);
+        setPendingScrollToCentral(false);
+      }
+    }, 200);
+
+    return () => clearInterval(interval);
+  }, [pendingScrollToCentral, activeScreen]);
+
+  const handleReviewFromNotification = async (campaignId: string) => {
+    try {
+      const dmCampaigns = await queryClient.fetchQuery({
+        queryKey: ['campaigns', 'dm'],
+        queryFn: () => fetchCampaignsForRole('dm'),
+        staleTime: 0,
+      });
+
+      const targetCampaign = dmCampaigns.find((c) => c.id === campaignId && c.isDm);
+      if (!targetCampaign) {
+        toast.error('Esta campanha não está mais disponível.');
+        queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+        return;
+      }
+
+      setIsSettingsOpen(false);
+
+      if (userRole !== 'dm') {
+        setViewMode('dm');
+      }
+
+      if (lastCampaignDm !== campaignId) {
+        setLastCampaign('dm', campaignId);
+        api.patch('/users/me/last-campaign', { mode: 'DM', campaignId }).catch((err) => {
+          console.error('Falha ao persistir última campanha:', err);
+        });
+      }
+
+      setCharactersViewKey((prev) => prev + 1);
+      setActiveScreen('characters');
+      setPendingScrollToCentral(true);
+    } catch (err) {
+      toast.error('Esta campanha não está mais disponível.');
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+    }
+  };
+
   // Campaign State fetched from backend REST API
   const { data: serverCampaigns } = useQuery<Campaign[]>({
     queryKey: ['campaigns', userRole],
-    queryFn: async () => {
-      const response = await api.get<any[]>('/campaigns', {
-        params: { role: userRole }
-      });
-      return response.data.map(c => ({
-        id: String(c.id),
-        name: c.name,
-        dmName: c.dmName || '',
-        players: Array.isArray(c.players) ? c.players : [],
-        subtitulo: c.subtitulo,
-        universo: c.universo,
-        lore: c.lore,
-        ilustracao: c.ilustracao || c.illustrationUrl,
-        illustrationUrl: c.illustrationUrl || c.ilustracao,
-        inviteCode: c.inviteCode,
-        isDm: c.isDm,
-      }));
-    },
+    queryFn: () => fetchCampaignsForRole(userRole),
     enabled: !!token && !!user,
   });
 
@@ -172,6 +241,9 @@ function MainApp() {
 
   // Campanha ativa vem do banco (por modo) via store; trocar de modo troca de campanha.
   const activeCampaignId = (userRole === 'dm' ? lastCampaignDm : lastCampaignPlayer) ?? '';
+
+  const pendingReviewQuery = usePendingReviewCount(activeCampaignId, !!token && !!user && userRole === 'dm');
+  const pendingReviewCount = userRole === 'dm' && pendingReviewQuery.isSuccess ? pendingReviewQuery.data.count : 0;
 
   // Ajuste local (fallback): NUNCA grava no banco, para não sobrescrever a seleção salva
   // enquanto a lista de campanhas ainda carrega.
@@ -468,6 +540,7 @@ function MainApp() {
         onOpenSettings={openSettings}
         onToggleRole={handleToggleRole}
         unreadNotifications={unreadNotificationCount}
+        pendingReviews={pendingReviewCount}
       />
 
       {/* Main Column Wrapper */}
@@ -558,7 +631,10 @@ function MainApp() {
             }}
             className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-sans font-bold uppercase tracking-wider ${activeScreen === 'characters' || activeScreen === 'character_editor' ? 'text-primary' : 'text-on-surface-variant'}`}
           >
-            <span className="material-symbols-outlined text-lg">groups</span>
+            <span className="relative inline-flex shrink-0">
+              <span className="material-symbols-outlined text-lg">groups</span>
+              <CountBadge count={pendingReviewCount} srLabel={pendingReviewBadgeLabel} />
+            </span>
             <span>{userRole === 'dm' ? 'Personagens' : 'Meus Personagens'}</span>
           </button>
           {userRole === 'dm' && (
@@ -677,6 +753,7 @@ function MainApp() {
 
             {activeScreen === 'characters' && (
               <CharactersListView
+                key={charactersViewKey}
                 characters={filteredCharacters}
                 isLoading={isLoadingCharacters}
                 setActiveScreen={setActiveScreen}
@@ -777,6 +854,7 @@ function MainApp() {
           onClose={() => setIsSettingsOpen(false)}
           characters={characters}
           notes={notes}
+          onReviewRequest={handleReviewFromNotification}
           user={{
             name: user?.name || user?.username || '',
             email: user?.email || '',

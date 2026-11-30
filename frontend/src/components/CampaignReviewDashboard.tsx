@@ -44,7 +44,7 @@ export default function CampaignReviewDashboard({ campaignId }: CampaignReviewDa
   );
 
   return (
-    <section className="bg-surface-container border border-outline-variant/60 p-6 md:p-8 space-y-6">
+    <section id="central-de-solicitacoes" tabIndex={-1} className="bg-surface-container border border-outline-variant/60 p-6 md:p-8 space-y-6 outline-none">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 pb-4 border-b border-outline-variant/40">
         <div className="flex items-center gap-3">
           <div className="p-2.5 bg-primary/20 text-primary border border-primary/40">

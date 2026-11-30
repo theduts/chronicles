@@ -250,4 +250,89 @@ class ReviewTicketControllerTest {
             assertThat(reloaded.getPortraitUrl()).isEqualTo("original-key.png");
         }
     }
+
+    @Test
+    @DisplayName("GET /api/campaigns/{id}/review-tickets/pending-count retorna contagem precisa, 403 para jogador e 200 para admin")
+    void pendingReviewCountReturnsAccurateCountAndEnforcesPermissions() throws Exception {
+        String campaignId1 = createCampaign();
+        UUID camp1 = UUID.fromString(campaignId1);
+
+        String campaignId2 = createCampaign();
+        UUID camp2 = UUID.fromString(campaignId2);
+
+        Character char1 = characterRepository.save(Character.builder()
+                .user(playerUser).campaignId(camp1).name("Char 1")
+                .currentLevel(1).xp(0).sheet(sheetWithForce(10)).build());
+        CharacterRequest req1 = CharacterRequest.builder().name("Char 1").campaignId(camp1)
+                .attributes(CharacterAttributes.builder().forAttr(AttributeRow.builder().natural(12).build()).build())
+                .build();
+        mockMvc.perform(post("/api/characters/" + char1.getId() + "/submit-review")
+                .header(HttpHeaders.AUTHORIZATION, playerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req1)))
+                .andExpect(status().isOk());
+
+        Character char2 = characterRepository.save(Character.builder()
+                .user(playerUser).campaignId(camp1).name("Char 2")
+                .currentLevel(1).xp(0).sheet(sheetWithForce(10)).build());
+        CharacterRequest req2 = CharacterRequest.builder().name("Char 2").campaignId(camp1)
+                .attributes(CharacterAttributes.builder().forAttr(AttributeRow.builder().natural(14).build()).build())
+                .build();
+        mockMvc.perform(post("/api/characters/" + char2.getId() + "/submit-review")
+                .header(HttpHeaders.AUTHORIZATION, playerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req2)))
+                .andExpect(status().isOk());
+
+        Character char3 = characterRepository.save(Character.builder()
+                .user(playerUser).campaignId(camp2).name("Char 3")
+                .currentLevel(1).xp(0).sheet(sheetWithForce(10)).build());
+        CharacterRequest req3 = CharacterRequest.builder().name("Char 3").campaignId(camp2)
+                .attributes(CharacterAttributes.builder().forAttr(AttributeRow.builder().natural(16).build()).build())
+                .build();
+        mockMvc.perform(post("/api/characters/" + char3.getId() + "/submit-review")
+                .header(HttpHeaders.AUTHORIZATION, playerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsString(req3)))
+                .andExpect(status().isOk());
+
+        // 1. DM consulta campanha 1 -> count: 2
+        mockMvc.perform(get("/api/campaigns/{id}/review-tickets/pending-count", camp1)
+                .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(2));
+
+        // 2. DM aprova o ticket do char1
+        mockMvc.perform(post("/api/campaigns/{id}/approve-character/{charId}", camp1, char1.getId())
+                .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isOk());
+
+        // Agora a contagem deve ser 1
+        mockMvc.perform(get("/api/campaigns/{id}/review-tickets/pending-count", camp1)
+                .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(1));
+
+        // 3. Admin (ROLE_ADMIN, não é DM) consulta campanha 1 -> 200 {"count": 1}
+        User adminUser = userRepository.save(User.builder()
+                .username("admin_" + UUID.randomUUID().toString().substring(0, 6))
+                .email("admin_" + UUID.randomUUID().toString().substring(0, 6) + "@chronicles.com")
+                .passwordHash("hashed").role(Role.ROLE_ADMIN).isActive(true).build());
+        String adminToken = "Bearer " + jwtService.generateToken(adminUser);
+
+        mockMvc.perform(get("/api/campaigns/{id}/review-tickets/pending-count", camp1)
+                .header(HttpHeaders.AUTHORIZATION, adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(1));
+
+        // 4. Jogador consulta campanha 1 -> 403 Forbidden
+        mockMvc.perform(get("/api/campaigns/{id}/review-tickets/pending-count", camp1)
+                .header(HttpHeaders.AUTHORIZATION, playerToken))
+                .andExpect(status().isForbidden());
+
+        // 5. Campanha inexistente -> 404 Not Found
+        mockMvc.perform(get("/api/campaigns/{id}/review-tickets/pending-count", UUID.randomUUID())
+                .header(HttpHeaders.AUTHORIZATION, dmToken))
+                .andExpect(status().isNotFound());
+    }
 }

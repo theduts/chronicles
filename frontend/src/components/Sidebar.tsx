@@ -3,6 +3,7 @@ import { ActiveScreen } from '../types';
 import ViewRoleToggle from './ViewRoleToggle';
 import CountBadge from './common/CountBadge';
 import { unreadBadgeLabel } from '../utils/notifications';
+import { pendingReviewBadgeLabel } from '../hooks/useReviewTickets';
 
 interface SidebarProps {
   activeScreen: ActiveScreen;
@@ -15,6 +16,8 @@ interface SidebarProps {
   onToggleRole?: () => void;
   /** Notificações não lidas; 0, carregando ou erro não mostra badge. */
   unreadNotifications?: number;
+  /** Pedidos pendentes de revisão da campanha selecionada no modo Mestre (0 oculta o badge). */
+  pendingReviews?: number;
 }
 
 export default function Sidebar({
@@ -27,6 +30,7 @@ export default function Sidebar({
   onOpenSettings,
   onToggleRole,
   unreadNotifications = 0,
+  pendingReviews = 0,
 }: SidebarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -113,11 +117,16 @@ export default function Sidebar({
               `}
               title={collapsed ? item.label : undefined}
             >
-              <span 
-                className="material-symbols-outlined text-xl shrink-0"
-                style={{ fontVariationSettings: isActive ? '"FILL" 1' : undefined }}
-              >
-                {item.icon}
+              <span className="relative inline-flex shrink-0">
+                <span 
+                  className="material-symbols-outlined text-xl shrink-0"
+                  style={{ fontVariationSettings: isActive ? '"FILL" 1' : undefined }}
+                >
+                  {item.icon}
+                </span>
+                {item.id === 'characters' && user.role === 'dm' && (
+                  <CountBadge count={pendingReviews} srLabel={pendingReviewBadgeLabel} />
+                )}
               </span>
               {!collapsed && (
                 <span className="font-sans text-xs font-bold tracking-wider uppercase">

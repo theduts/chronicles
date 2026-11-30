@@ -13,4 +13,5 @@ public interface CharacterReviewTicketRepository extends JpaRepository<Character
     List<CharacterReviewTicket> findAllByPlayerIdOrderByCreatedAtDesc(UUID playerId);
     List<CharacterReviewTicket> findAllByCampaignIdOrderByCreatedAtDesc(UUID campaignId);
     List<CharacterReviewTicket> findByCharacterIdAndStatus(UUID characterId, ReviewTicketStatus status);
+    long countByCampaignIdAndStatus(UUID campaignId, ReviewTicketStatus status);
 }

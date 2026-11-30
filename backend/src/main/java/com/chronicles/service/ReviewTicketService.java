@@ -94,18 +94,29 @@ public class ReviewTicketService {
         });
     }
 
-    @Transactional(readOnly = true)
-    public List<ReviewTicketResponse> getTicketsForCampaign(UUID campaignId, User user) {
+    private Campaign assertCanViewTickets(UUID campaignId, User user) {
         Campaign campaign = campaignRepository.findById(campaignId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Campanha não encontrada"));
 
         if (!campaign.getDm().getId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o Mestre da campanha pode ver os pedidos de análise");
         }
+        return campaign;
+    }
 
+    @Transactional(readOnly = true)
+    public List<ReviewTicketResponse> getTicketsForCampaign(UUID campaignId, User user) {
+        assertCanViewTickets(campaignId, user);
         return ticketRepository.findAllByCampaignIdOrderByCreatedAtDesc(campaignId).stream()
                 .map(this::toResponse)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public com.chronicles.dto.review.PendingReviewCountResponse countPendingForCampaign(UUID campaignId, User user) {
+        assertCanViewTickets(campaignId, user);
+        long count = ticketRepository.countByCampaignIdAndStatus(campaignId, ReviewTicketStatus.PENDING);
+        return new com.chronicles.dto.review.PendingReviewCountResponse(count);
     }
 
     @Transactional(readOnly = true)

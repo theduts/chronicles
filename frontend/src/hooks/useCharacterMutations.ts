@@ -6,6 +6,7 @@ import { api } from '../services/api';
 import * as errorUtils from './useApiErrorToast';
 import { toast } from 'sonner';
 import { REVIEW_TICKETS_KEY } from './useReviewTickets';
+import { NOTIFICATIONS_KEY } from './useNotifications';
 import { queryClient as globalQueryClient } from '../queryClient';
 
 export function useCharacterMutations(
@@ -134,6 +135,7 @@ export function useCharacterMutations(
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
       queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
     },
     onError: (err: unknown) => {
       errorUtils.showApiErrorToast(err);
@@ -141,6 +143,7 @@ export function useCharacterMutations(
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
       queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
     },
   });
 
@@ -158,6 +161,7 @@ export function useCharacterMutations(
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
       queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
     },
     onError: (err: unknown) => {
       errorUtils.showApiErrorToast(err);
@@ -165,6 +169,7 @@ export function useCharacterMutations(
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
       queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
     },
   });
 
@@ -178,10 +183,12 @@ export function useCharacterMutations(
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
       queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
       toast.success(`Personagem evoluído com sucesso para o Nível ${data.level}!`);
     },
     onError: (error: any) => {
       queryClient.invalidateQueries({ queryKey: ['characters'] });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
       const msg = error.response?.data?.detail || error.response?.data?.message || 'Falha ao evoluir o personagem.';
       toast.error(msg);
     },

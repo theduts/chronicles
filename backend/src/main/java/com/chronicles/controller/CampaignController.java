@@ -164,6 +164,15 @@ public class CampaignController {
         return ResponseEntity.ok(reviewTicketService.getTicketsForCampaign(id, user));
     }
 
+    @GetMapping("/{id}/review-tickets/pending-count")
+    @Operation(summary = "Contagem de pedidos de análise pendentes da campanha", description = "Retorna a quantidade de tickets de revisão pendentes da campanha. Apenas o Mestre ou administrador.")
+    public ResponseEntity<com.chronicles.dto.review.PendingReviewCountResponse> countPendingReviewTickets(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity.ok(reviewTicketService.countPendingForCampaign(id, user));
+    }
+
     @PostMapping("/{id}/characters/{characterId}/level-up")
     @Operation(summary = "Evoluir nível do personagem pelo Mestre da campanha", description = "Permite que o Mestre da campanha aprove/execute a evolução de nível de um personagem da campanha.")
     public ResponseEntity<CharacterResponse> levelUpCharacter(
