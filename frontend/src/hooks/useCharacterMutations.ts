@@ -303,3 +303,15 @@ export async function removeCharacterPortrait(id: string): Promise<void> {
   globalQueryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
 }
 
+export async function updateCharacterCampaign(id: string, campaignId: string | null, fullChar: Character): Promise<Character> {
+  const { portraitKey: _pk, portraitUrl: _pu, ...rest } = fullChar as any;
+  const payload = {
+    ...rest,
+    campaignId: campaignId || null,
+  };
+  const response = await api.put<Character>(`/characters/${id}`, payload);
+  globalQueryClient.invalidateQueries({ queryKey: ['characters'] });
+  globalQueryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+  return response.data;
+}
+

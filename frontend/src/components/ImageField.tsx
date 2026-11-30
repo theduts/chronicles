@@ -317,12 +317,26 @@ export default function ImageField({
         {hasImage ? (
           <button
             type="button"
-            aria-label="Mostrar ações da imagem"
+            aria-label={!editable && onSwapRequest ? 'Abrir edição do retrato' : 'Imagem'}
             aria-expanded={showActions}
-            onClick={() => setShowActions((v) => !v)}
+            onClick={() => {
+              if (!editable && onSwapRequest) {
+                onSwapRequest();
+              } else if (showSwap) {
+                setShowActions((v) => !v);
+              }
+            }}
             disabled={disabled || busyMode !== null}
-            title={variant === 'portrait' ? 'Clique para ver as ações do retrato' : undefined}
-            className={`block w-full border border-outline-variant/60 rounded-none overflow-hidden text-left cursor-pointer transition-colors focus:outline-none focus:border-primary ${
+            title={
+              !editable && onSwapRequest
+                ? 'Clique para editar ou ver o retrato'
+                : undefined
+            }
+            className={`block w-full border border-outline-variant/60 rounded-none overflow-hidden text-left ${
+              !editable && onSwapRequest
+                ? 'cursor-pointer transition-colors hover:border-primary focus:outline-none focus:border-primary'
+                : 'cursor-default'
+            } ${
               variant === 'portrait' ? 'aspect-[4/5] bg-surface-container-low' : 'h-32 bg-black/60'
             }`}
           >
@@ -380,35 +394,21 @@ export default function ImageField({
           </div>
         )}
 
-        {hasImage && showActions && (
+        {hasImage && showActions && editable && showSwap && (
           <div
             className="absolute top-2 right-2 flex gap-2 z-10 animate-fadeIn"
             onClick={(e) => e.stopPropagation()}
           >
-            {canRemove && showRemove && (
-              <button
-                type="button"
-                onClick={() => setIsConfirmOpen(true)}
-                disabled={disabled || busyMode !== null}
-                className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center bg-surface-container/90 text-error border border-error/40 hover:bg-error-container/50 transition-colors cursor-pointer disabled:opacity-50"
-                aria-label={trashAriaLabel}
-                title={trashAriaLabel}
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-            {showSwap && (
-              <button
-                type="button"
-                onClick={() => onSwapRequest?.()}
-                disabled={disabled || busyMode !== null}
-                className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center bg-surface-container/90 text-primary border border-primary/40 hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
-                aria-label="Trocar retrato"
-                title="Trocar retrato"
-              >
-                <Pencil className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => onSwapRequest?.()}
+              disabled={disabled || busyMode !== null}
+              className="w-10 h-10 sm:w-8 sm:h-8 flex items-center justify-center bg-surface-container/90 text-primary border border-primary/40 hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
+              aria-label="Trocar retrato"
+              title="Trocar retrato"
+            >
+              <Pencil className="w-4 h-4" />
+            </button>
           </div>
         )}
 
@@ -463,6 +463,21 @@ export default function ImageField({
           >
             Importar de link
           </ActionButton>
+
+          {hasImage && canRemove && showRemove && (
+            <ActionButton
+              type="button"
+              variant="outline"
+              size="sm"
+              hideLabelOnMobile={false}
+              icon={Trash2}
+              disabled={disabled || busyMode !== null}
+              onClick={() => setIsConfirmOpen(true)}
+              className="text-error border-error/40 hover:bg-error-container/30 hover:border-error"
+            >
+              Remover
+            </ActionButton>
+          )}
         </div>
       )}
 

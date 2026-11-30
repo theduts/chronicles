@@ -873,7 +873,6 @@ export default function CampaignsView({
               variant="banner"
               deferred
               onDeferredChange={setNewCampDeferredImage}
-              helpNote="A imagem é enviada ao criar a campanha."
               canRemove={false}
               removeActor="owner"
               onChange={() => {}}
@@ -1017,7 +1016,7 @@ export default function CampaignsView({
             <ImageField
               label="Ilustração (Imagem de Capa)"
               variant="banner"
-              campaignId={selectedCampaign.id}
+              campaignId={selectedCampaign?.id}
               removalMode="on-save"
               imageKey={editCampImage.key}
               imageUrl={editCampImage.url}

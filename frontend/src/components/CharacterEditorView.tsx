@@ -7,7 +7,7 @@ import { useCampaignReviewTickets } from '../hooks/useReviewTickets';
 import { ReviewTicketDiff } from './ReviewTicketDiff';
 import { api } from '../services/api';
 import { deleteImage } from '../services/api/upload';
-import { updateCharacterPortrait, removeCharacterPortrait } from '../hooks/useCharacterMutations';
+import { updateCharacterPortrait, removeCharacterPortrait, updateCharacterCampaign } from '../hooks/useCharacterMutations';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
 import ImageField from './ImageField';
 import { isAdminUser } from '../utils/roles';
@@ -3217,24 +3217,29 @@ export default function CharacterEditorView({
   // Level & XP fields (can be changed when unlocked)
   const isLevelLocked = !isNew && isLocked;
 
-  const handleCampaignChange = (campaignIdStr: string) => {
+  const handleCampaignChange = async (campaignIdStr: string) => {
     if (userRole === 'dm') return; // DM cannot change character campaign
     const val = campaignIdStr ? campaignIdStr : undefined;
-    setEditedChar((prev) => {
-      const updated = {
-        ...prev,
-        campaignId: val,
-      };
-      if (characterId && isLocked) {
-        if (onSilentUpdate) {
-          onSilentUpdate(updated);
-        } else if (onSave) {
-          onSave(updated);
-        }
+    const previousCampaignId = editedChar.campaignId;
+    
+    setEditedChar((prev) => ({
+      ...prev,
+      campaignId: val,
+    }));
+
+    if (characterId) {
+      try {
+        const fullChar = characters.find((c) => c.id === characterId) || editedChar;
+        await updateCharacterCampaign(characterId, val || null, fullChar);
         toast.success(val ? 'Personagem vinculado à campanha com sucesso!' : 'Personagem desvinculado da campanha.');
+      } catch (err: any) {
+        setEditedChar((prev) => ({
+          ...prev,
+          campaignId: previousCampaignId,
+        }));
+        showApiErrorToast(err);
       }
-      return updated;
-    });
+    }
   };
 
   // Sync modal portrait url with state
@@ -7927,7 +7932,7 @@ export default function CharacterEditorView({
 
 
           {/* Portrait Photo Section (ImageField) */}
-          <div className="bg-surface-container border border-outline-variant p-5 space-y-4 sheet-block-picture" title="Clique para ver as ações do retrato">
+          <div className="bg-surface-container border border-outline-variant p-5 space-y-4 sheet-block-picture" title="Clique para editar o retrato">
             <ImageField
               label="Retrato"
               variant="portrait"
@@ -7937,7 +7942,8 @@ export default function CharacterEditorView({
               removalMode="immediate"
               subjectName={editedChar.name || 'Personagem'}
               ownerName={ownerDisplayName}
-              canRemove={canRemovePortrait}
+              canRemove={false}
+              showRemove={false}
               removeActor={portraitRemoveActor}
               showSwap={isOwner}
               onSwapRequest={() => setIsPortraitModalOpen(true)}
@@ -11005,9 +11011,12 @@ export default function CharacterEditorView({
                 label="Retrato do Personagem"
                 variant="portrait"
                 editable={true}
-                showRemove={false}
-                canRemove={false}
-                removeActor="owner"
+                showRemove={canRemovePortrait}
+                canRemove={canRemovePortrait}
+                removeActor={portraitRemoveActor}
+                removalMode="immediate"
+                subjectName={editedChar.name || 'Personagem'}
+                ownerName={ownerDisplayName}
                 imageKey={editedChar.portraitKey || null}
                 imageUrl={editedChar.portraitUrl || null}
                 originalKey={editedChar.id ? editedChar.portraitKey || null : null}
@@ -11015,7 +11024,25 @@ export default function CharacterEditorView({
                 onBusyChange={setPortraitBusy}
                 disabled={portraitBusy}
                 onChange={async (key, url) => {
-                  if (editedChar.id && editedChar.id.trim() && key) {
+                  if (key === null && url === null) {
+                    if (editedChar.id && editedChar.id.trim()) {
+                      try {
+                        await removeCharacterPortrait(editedChar.id);
+                      } catch (err: any) {
+                        const status = err?.response?.status;
+                        if (status === 403 || status === 404) {
+                          toast.error('Não foi possível remover. A imagem não está mais disponível para você.');
+                          queryClient.invalidateQueries({ queryKey: ['characters'] });
+                        }
+                        throw err;
+                      }
+                    }
+                    setEditedChar((prev) => ({
+                      ...prev,
+                      portraitUrl: '',
+                      portraitKey: undefined,
+                    }));
+                  } else if (editedChar.id && editedChar.id.trim() && key) {
                     const updated = await updateCharacterPortrait(editedChar.id, key);
                     setEditedChar((prev) => ({
                       ...prev,
