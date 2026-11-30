@@ -23,6 +23,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
+import com.chronicles.domain.NotificationType;
+
 @Service
 @RequiredArgsConstructor
 public class CampaignService {
@@ -43,6 +45,7 @@ public class CampaignService {
     private final com.chronicles.media.MediaAssetService mediaAssetService;
     private final com.chronicles.media.StoredImageRefService storedImageRefService;
     private final com.chronicles.media.MediaUrlBuilder mediaUrlBuilder;
+    private final NotificationService notificationService;
 
     @Transactional(readOnly = true)
     public List<CampaignResponse> getCampaignsForUser(User user) {
@@ -244,6 +247,7 @@ public class CampaignService {
         detachCharactersOf(campaignId, targetUserId, actor);
         // Não toca em campaign.getPlayers(): a coleção tem orphanRemoval e conflitaria com a exclusão pelo repositório.
         campaignPlayerRepository.deleteById(new CampaignPlayerId(campaignId, targetUserId));
+        notificationService.notify(NotificationType.PLAYER_REMOVED, targetUserId, actor.getId(), campaignId, null);
 
         // FR-INV-10: o código antigo morre na mesma transação, o removido não volta com ele.
         campaign.setInviteCode(generateUniqueInviteCode());
@@ -268,6 +272,7 @@ public class CampaignService {
 
         detachCharactersOf(campaignId, user.getId(), user);
         campaignPlayerRepository.deleteById(new CampaignPlayerId(campaignId, user.getId()));
+        notificationService.notify(NotificationType.PLAYER_LEFT, campaign.getDm().getId(), user.getId(), campaignId, null);
         clearLastPlayerSession(user.getId(), campaignId);
     }
 
@@ -399,6 +404,7 @@ public class CampaignService {
         reviewTicketService.resolvePending(characterId, ReviewTicketStatus.APPROVED, user, dmFeedback);
 
         Character saved = characterRepository.save(character);
+        notificationService.notify(NotificationType.REVIEW_APPROVED, character.getUser().getId(), user.getId(), campaignId, characterId);
         return characterMapper.toResponse(saved);
     }
 
@@ -432,6 +438,7 @@ public class CampaignService {
         reviewTicketService.resolvePending(characterId, ReviewTicketStatus.REJECTED, user, dmFeedback);
 
         Character saved = characterRepository.save(character);
+        notificationService.notify(NotificationType.REVIEW_REJECTED, character.getUser().getId(), user.getId(), campaignId, characterId);
         return characterMapper.toResponse(saved);
     }
 

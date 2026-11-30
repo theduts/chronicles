@@ -21,6 +21,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.chronicles.domain.NotificationType;
+
 @Service
 @RequiredArgsConstructor
 public class ReviewTicketService {
@@ -29,6 +31,7 @@ public class ReviewTicketService {
     private final CampaignRepository campaignRepository;
     private final SheetDiffCalculator diffCalculator;
     private final ObjectMapper objectMapper;
+    private final NotificationService notificationService;
 
     /**
      * Abre um ticket PENDING para a submissão. Se já existir um ticket pendente para o personagem,
@@ -46,9 +49,20 @@ public class ReviewTicketService {
                         .player(character.getUser() != null ? character.getUser() : player)
                         .build());
 
+        boolean isNew = ticket.getId() == null;
         ticket.setCampaignId(character.getCampaignId());
         ticket.setChanges(changes);
-        return ticketRepository.save(ticket);
+        CharacterReviewTicket saved = ticketRepository.save(ticket);
+
+        if (isNew && saved.getCampaignId() != null) {
+            campaignRepository.findById(saved.getCampaignId()).ifPresent(campaign -> {
+                UUID dmId = campaign.getDm() != null ? campaign.getDm().getId() : null;
+                if (dmId != null) {
+                    notificationService.notify(NotificationType.REVIEW_REQUESTED, dmId, saved.getPlayer().getId(), saved.getCampaignId(), saved.getId());
+                }
+            });
+        }
+        return saved;
     }
 
     /**
@@ -76,6 +90,7 @@ public class ReviewTicketService {
             ticket.setDmFeedback(dmFeedback == null || dmFeedback.isBlank() ? null : dmFeedback.trim());
             ticket.setReviewedAt(Instant.now());
             ticketRepository.save(ticket);
+            notificationService.markReviewRequestRead(ticket.getId());
         });
     }
 

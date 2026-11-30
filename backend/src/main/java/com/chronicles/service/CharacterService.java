@@ -26,6 +26,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
+import com.chronicles.domain.NotificationType;
+
 @Service
 @RequiredArgsConstructor
 public class CharacterService {
@@ -56,6 +58,7 @@ public class CharacterService {
     private final ReviewTicketService reviewTicketService;
     private final StoredImageRefService storedImageRefService;
     private final AdminAuditLogger adminAuditLogger;
+    private final NotificationService notificationService;
 
     @Transactional(readOnly = true)
     public List<CharacterResponse> getCharactersForUser(User user) {
@@ -212,6 +215,7 @@ public class CharacterService {
         characterRepository.save(character);
 
         if (!ownership.getUserId().equals(actor.getId())) {
+            notificationService.notify(NotificationType.PORTRAIT_REMOVED, ownership.getUserId(), actor.getId(), character.getCampaignId(), id);
             if (actor.getRole() == Role.ROLE_ADMIN) {
                 adminAuditLogger.logImageRemoval(
                         "PORTRAIT_REMOVE_ADMIN",
