@@ -1,6 +1,20 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import {
+  InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { api } from '../services/api';
-import { NotificationPage, UnreadCount } from '../utils/notifications';
+import {
+  applyReadToCount,
+  markAllInfoReadInPages,
+  markReadInPages,
+  NotificationItem,
+  NotificationPage,
+  UnreadCount,
+} from '../utils/notifications';
 
 export const NOTIFICATIONS_KEY = ['notifications'] as const;
 export const NOTIFICATIONS_COUNT_KEY = [...NOTIFICATIONS_KEY, 'count'] as const;
@@ -37,5 +51,110 @@ export function useNotificationsList(isOpen: boolean) {
     enabled: isOpen,
     refetchInterval: isOpen ? NOTIFICATIONS_POLL_MS : false,
     refetchOnWindowFocus: true,
+  });
+}
+
+export function useMarkNotificationRead() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (item: NotificationItem) => {
+      await api.patch(`/notifications/${item.id}/read`);
+    },
+    onMutate: async (item: NotificationItem) => {
+      await queryClient.cancelQueries({ queryKey: NOTIFICATIONS_KEY });
+
+      const previousLists = queryClient.getQueriesData<InfiniteData<NotificationPage>>({
+        queryKey: NOTIFICATIONS_LIST_KEY,
+      });
+      const previousCount = queryClient.getQueryData<UnreadCount>(NOTIFICATIONS_COUNT_KEY);
+
+      queryClient.setQueriesData<InfiniteData<NotificationPage>>(
+        { queryKey: NOTIFICATIONS_LIST_KEY },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: markReadInPages(old.pages, new Set([item.id])),
+          };
+        }
+      );
+
+      if (!item.read) {
+        queryClient.setQueryData<UnreadCount>(NOTIFICATIONS_COUNT_KEY, (old) =>
+          old ? applyReadToCount(old, 1, 1) : old
+        );
+      }
+
+      return { previousLists, previousCount };
+    },
+    onError: (_err, _item, context) => {
+      if (context?.previousLists) {
+        for (const [key, data] of context.previousLists) {
+          queryClient.setQueryData(key, data);
+        }
+      }
+      if (context?.previousCount) {
+        queryClient.setQueryData(NOTIFICATIONS_COUNT_KEY, context.previousCount);
+      }
+      toast.error('Não foi possível marcar como lida. Tente novamente.');
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_COUNT_KEY });
+    },
+  });
+}
+
+export function useMarkAllNotificationsRead() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async () => {
+      await api.post('/notifications/read-all');
+    },
+    onMutate: async () => {
+      await queryClient.cancelQueries({ queryKey: NOTIFICATIONS_KEY });
+
+      const previousLists = queryClient.getQueriesData<InfiniteData<NotificationPage>>({
+        queryKey: NOTIFICATIONS_LIST_KEY,
+      });
+      const previousCount = queryClient.getQueryData<UnreadCount>(NOTIFICATIONS_COUNT_KEY);
+
+      queryClient.setQueriesData<InfiniteData<NotificationPage>>(
+        { queryKey: NOTIFICATIONS_LIST_KEY },
+        (old) => {
+          if (!old) return old;
+          return {
+            ...old,
+            pages: markAllInfoReadInPages(old.pages),
+          };
+        }
+      );
+
+      queryClient.setQueryData<UnreadCount>(NOTIFICATIONS_COUNT_KEY, (old) =>
+        old
+          ? {
+              unreadCount: Math.max(0, old.unreadCount - old.unreadInfoCount),
+              unreadInfoCount: 0,
+            }
+          : old
+      );
+
+      return { previousLists, previousCount };
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previousLists) {
+        for (const [key, data] of context.previousLists) {
+          queryClient.setQueryData(key, data);
+        }
+      }
+      if (context?.previousCount) {
+        queryClient.setQueryData(NOTIFICATIONS_COUNT_KEY, context.previousCount);
+      }
+      toast.error('Não foi possível marcar como lida. Tente novamente.');
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_COUNT_KEY });
+    },
   });
 }
