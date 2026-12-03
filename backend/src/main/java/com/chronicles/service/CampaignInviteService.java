@@ -100,7 +100,11 @@ public class CampaignInviteService {
         }
 
         // PENDING expirado vira CANCELLED antes do INSERT, para não violar o índice único parcial.
+        UUID expiredInviteId = pending.map(CampaignInvite::getId).orElse(null);
         campaignInviteRepository.cancelExpiredPending(campaignId, invitee.getId(), now.minus(INVITE_TTL), now);
+        if (expiredInviteId != null) {
+            notificationService.deleteInviteReceived(expiredInviteId);
+        }
 
         CampaignInvite saved = campaignInviteRepository.save(CampaignInvite.builder()
                 .campaign(campaign)
@@ -230,7 +234,7 @@ public class CampaignInviteService {
         campaignInviteRepository.save(invite);
 
         UUID dmId = invite.getCampaign().getDm().getId();
-        notificationService.markInviteReceivedRead(user.getId(), invite.getCampaign().getId());
+        notificationService.markInviteReceivedReadByRefId(inviteId);
         notificationService.notify(NotificationType.INVITE_DECLINED, dmId, user.getId(), invite.getCampaign().getId(), inviteId);
     }
 
@@ -246,8 +250,8 @@ public class CampaignInviteService {
         UUID dmId = locked.getDm().getId();
 
         if (campaignPlayerRepository.existsByCampaignIdAndUserId(campaignId, user.getId())) {
+            notificationService.markLiveInviteReceivedRead(user.getId(), campaignId);
             campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
-            notificationService.markInviteReceivedRead(user.getId(), campaignId);
             return;
         }
 
@@ -261,9 +265,9 @@ public class CampaignInviteService {
                 .user(user)
                 .build());
 
-        // Qualquer convite PENDING do par (campanha, usuário) fica ACCEPTED (D-23).
+        // Marca apenas convite PENDING vivo como lido antes de convertê-lo para ACCEPTED (D-23).
+        notificationService.markLiveInviteReceivedRead(user.getId(), campaignId);
         campaignInviteRepository.acceptPendingFor(campaignId, user.getId(), clock.instant());
-        notificationService.markInviteReceivedRead(user.getId(), campaignId);
         notificationService.notify(NotificationType.PLAYER_JOINED, dmId, user.getId(), campaignId, null);
     }
 }

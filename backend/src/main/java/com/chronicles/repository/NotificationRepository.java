@@ -40,8 +40,21 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
     Optional<Notification> findByIdAndRecipientUserId(UUID id, UUID recipientUserId);
 
     @Modifying(flushAutomatically = true)
-    @Query("update Notification n set n.read = true, n.readAt = :now where n.recipientUserId = :uid and n.type = com.chronicles.domain.NotificationType.INVITE_RECEIVED and n.campaignId = :campaignId and n.read = false")
-    int markInviteReceivedRead(@Param("uid") UUID uid, @Param("campaignId") UUID campaignId, @Param("now") Instant now);
+    @Query("update Notification n set n.read = true, n.readAt = :now " +
+           "where n.recipientUserId = :uid " +
+           "and n.type = com.chronicles.domain.NotificationType.INVITE_RECEIVED " +
+           "and n.campaignId = :campaignId and n.read = false " +
+           "and exists (select 1 from CampaignInvite i where i.id = n.refId " +
+           "and i.status = com.chronicles.domain.CampaignInviteStatus.PENDING " +
+           "and i.createdAt > :inviteCutoff)")
+    int markLiveInviteReceivedRead(@Param("uid") UUID uid, @Param("campaignId") UUID campaignId,
+                                   @Param("inviteCutoff") Instant inviteCutoff, @Param("now") Instant now);
+
+    @Modifying(flushAutomatically = true)
+    @Query("update Notification n set n.read = true, n.readAt = :now " +
+           "where n.type = com.chronicles.domain.NotificationType.INVITE_RECEIVED " +
+           "and n.refId = :inviteId and n.read = false")
+    int markInviteReceivedReadByRefId(@Param("inviteId") UUID inviteId, @Param("now") Instant now);
 
     @Modifying(flushAutomatically = true)
     @Query("update Notification n set n.read = true, n.readAt = :now where n.type = com.chronicles.domain.NotificationType.REVIEW_REQUESTED and n.refId = :ticketId and n.read = false")

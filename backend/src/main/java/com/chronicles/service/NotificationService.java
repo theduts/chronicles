@@ -59,8 +59,15 @@ public class NotificationService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void markInviteReceivedRead(UUID recipientId, UUID campaignId) {
-        notificationRepository.markInviteReceivedRead(recipientId, campaignId, clock.instant().truncatedTo(ChronoUnit.MICROS));
+    public void markLiveInviteReceivedRead(UUID recipientId, UUID campaignId) {
+        Instant now = clock.instant();
+        Instant cutoff = now.minus(INVITE_TTL);
+        notificationRepository.markLiveInviteReceivedRead(recipientId, campaignId, cutoff, now.truncatedTo(ChronoUnit.MICROS));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markInviteReceivedReadByRefId(UUID inviteId) {
+        notificationRepository.markInviteReceivedReadByRefId(inviteId, clock.instant().truncatedTo(ChronoUnit.MICROS));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

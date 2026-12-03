@@ -1,6 +1,7 @@
 package com.chronicles.service;
 
 import com.chronicles.domain.*;
+import com.chronicles.dto.campaign.AddPlayerRequest;
 import com.chronicles.dto.invite.InviteRequest;
 import com.chronicles.repository.CampaignInviteRepository;
 import com.chronicles.repository.CampaignRepository;
@@ -264,5 +265,129 @@ class NotificationLivenessTest {
                 .andExpect(jsonPath("$.items", hasSize(3)))
                 .andExpect(jsonPath("$.items[?(@.read == false)]", hasSize(2)))
                 .andExpect(jsonPath("$.items[?(@.read == true)]", hasSize(1)));
+    }
+
+    @Test
+    @DisplayName("WR-01: Convite expirado e expurgado não ressuscita como lido ao aceitar novo convite")
+    void expiredAndPurgedInviteIsNotResurrectedWhenReinvitedAndAccepted() throws Exception {
+        mockMvc.perform(post("/api/campaigns/{id}/invites", campaign.getId())
+                        .header(HttpHeaders.AUTHORIZATION, dmToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new InviteRequest(inviteeUser.getEmail()))))
+                .andExpect(status().isOk());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        // Expira e expurga o convite 1 (deixando a notificação órfã com read=false)
+        clock.advance(Duration.ofHours(25));
+        campaignInviteCleanupJob.cleanup();
+        entityManager.flush();
+        entityManager.clear();
+
+        // Mestre reconvida (convite 2)
+        mockMvc.perform(post("/api/campaigns/{id}/invites", campaign.getId())
+                        .header(HttpHeaders.AUTHORIZATION, dmToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new InviteRequest(inviteeUser.getEmail()))))
+                .andExpect(status().isOk());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        UUID invite2Id = campaignInviteRepository
+                .findFirstByCampaignIdAndInviteeIdAndStatus(campaign.getId(), inviteeUser.getId(), CampaignInviteStatus.PENDING)
+                .orElseThrow().getId();
+
+        mockMvc.perform(post("/api/invites/{id}/accept", invite2Id)
+                        .header(HttpHeaders.AUTHORIZATION, inviteeToken))
+                .andExpect(status().isNoContent());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        // Apenas o convite 2 deve aparecer como lido; o convite 1 expurgado não deve ressuscitar
+        mockMvc.perform(get("/api/notifications")
+                        .header(HttpHeaders.AUTHORIZATION, inviteeToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].refId").value(invite2Id.toString()))
+                .andExpect(jsonPath("$.items[0].read").value(true));
+    }
+
+    @Test
+    @DisplayName("WR-01: Convite expirado e expurgado não ressuscita como lido ao recusar novo convite")
+    void expiredAndPurgedInviteIsNotResurrectedWhenReinvitedAndDeclined() throws Exception {
+        mockMvc.perform(post("/api/campaigns/{id}/invites", campaign.getId())
+                        .header(HttpHeaders.AUTHORIZATION, dmToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new InviteRequest(inviteeUser.getEmail()))))
+                .andExpect(status().isOk());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        clock.advance(Duration.ofHours(25));
+        campaignInviteCleanupJob.cleanup();
+        entityManager.flush();
+        entityManager.clear();
+
+        mockMvc.perform(post("/api/campaigns/{id}/invites", campaign.getId())
+                        .header(HttpHeaders.AUTHORIZATION, dmToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new InviteRequest(inviteeUser.getEmail()))))
+                .andExpect(status().isOk());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        UUID invite2Id = campaignInviteRepository
+                .findFirstByCampaignIdAndInviteeIdAndStatus(campaign.getId(), inviteeUser.getId(), CampaignInviteStatus.PENDING)
+                .orElseThrow().getId();
+
+        mockMvc.perform(post("/api/invites/{id}/decline", invite2Id)
+                        .header(HttpHeaders.AUTHORIZATION, inviteeToken))
+                .andExpect(status().isNoContent());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        mockMvc.perform(get("/api/notifications")
+                        .header(HttpHeaders.AUTHORIZATION, inviteeToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(1)))
+                .andExpect(jsonPath("$.items[0].refId").value(invite2Id.toString()))
+                .andExpect(jsonPath("$.items[0].read").value(true));
+    }
+
+    @Test
+    @DisplayName("WR-01: Convite expirado não ressuscita como lido quando jogador entra depois pelo código")
+    void expiredInviteIsNotResurrectedWhenJoiningByCode() throws Exception {
+        mockMvc.perform(post("/api/campaigns/{id}/invites", campaign.getId())
+                        .header(HttpHeaders.AUTHORIZATION, dmToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new InviteRequest(inviteeUser.getEmail()))))
+                .andExpect(status().isOk());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        // Convite expira (ainda PENDING no banco)
+        clock.advance(Duration.ofHours(25));
+
+        mockMvc.perform(post("/api/campaigns/join")
+                        .header(HttpHeaders.AUTHORIZATION, inviteeToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new AddPlayerRequest(campaign.getInviteCode()))))
+                .andExpect(status().isOk());
+
+        entityManager.flush();
+        entityManager.clear();
+
+        // Convite expirado não deve virar item lido visível
+        mockMvc.perform(get("/api/notifications")
+                        .header(HttpHeaders.AUTHORIZATION, inviteeToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items", hasSize(0)));
     }
 }
