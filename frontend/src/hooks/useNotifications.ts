@@ -5,6 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import axios from 'axios';
 import { toast } from 'sonner';
 import { api } from '../services/api';
 import {
@@ -59,7 +60,9 @@ export function useMarkNotificationRead() {
 
   return useMutation({
     mutationFn: async (item: NotificationItem) => {
-      await api.patch(`/notifications/${item.id}/read`);
+      await api.patch(`/notifications/${item.id}/read`, undefined, {
+        skipGlobalErrorToast: true,
+      });
     },
     onMutate: async (item: NotificationItem) => {
       await queryClient.cancelQueries({ queryKey: NOTIFICATIONS_KEY });
@@ -88,7 +91,7 @@ export function useMarkNotificationRead() {
 
       return { previousLists, previousCount };
     },
-    onError: (_err, _item, context) => {
+    onError: (err, _item, context) => {
       if (context?.previousLists) {
         for (const [key, data] of context.previousLists) {
           queryClient.setQueryData(key, data);
@@ -97,7 +100,10 @@ export function useMarkNotificationRead() {
       if (context?.previousCount) {
         queryClient.setQueryData(NOTIFICATIONS_COUNT_KEY, context.previousCount);
       }
-      toast.error('Não foi possível marcar como lida. Tente novamente.');
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_LIST_KEY });
+      if (!axios.isAxiosError(err) || err.response?.status !== 401) {
+        toast.error('Não foi possível marcar como lida. Tente novamente.');
+      }
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_COUNT_KEY });
@@ -110,7 +116,9 @@ export function useMarkAllNotificationsRead() {
 
   return useMutation({
     mutationFn: async () => {
-      await api.post('/notifications/read-all');
+      await api.post('/notifications/read-all', undefined, {
+        skipGlobalErrorToast: true,
+      });
     },
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: NOTIFICATIONS_KEY });
@@ -142,7 +150,7 @@ export function useMarkAllNotificationsRead() {
 
       return { previousLists, previousCount };
     },
-    onError: (_err, _vars, context) => {
+    onError: (err, _vars, context) => {
       if (context?.previousLists) {
         for (const [key, data] of context.previousLists) {
           queryClient.setQueryData(key, data);
@@ -151,7 +159,10 @@ export function useMarkAllNotificationsRead() {
       if (context?.previousCount) {
         queryClient.setQueryData(NOTIFICATIONS_COUNT_KEY, context.previousCount);
       }
-      toast.error('Não foi possível marcar como lida. Tente novamente.');
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_LIST_KEY });
+      if (!axios.isAxiosError(err) || err.response?.status !== 401) {
+        toast.error('Não foi possível marcar como lida. Tente novamente.');
+      }
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_COUNT_KEY });
