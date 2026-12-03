@@ -12,6 +12,8 @@ import java.util.UUID;
 
 public record NotificationCursor(boolean read, Instant createdAt, UUID id) {
 
+    static final long MAX_EPOCH_MICROS = 253_402_300_799_999_999L; // 9999-12-31T23:59:59.999999Z
+
     public String encode() {
         long epochMicros = ChronoUnit.MICROS.between(Instant.EPOCH, createdAt);
         String raw = read + "|" + epochMicros + "|" + id;
@@ -34,6 +36,9 @@ public record NotificationCursor(boolean read, Instant createdAt, UUID id) {
             }
             boolean read = Boolean.parseBoolean(parts[0]);
             long epochMicros = Long.parseLong(parts[1]);
+            if (epochMicros < 0 || epochMicros > MAX_EPOCH_MICROS) {
+                throw new IllegalArgumentException("Timestamp fora dos limites");
+            }
             Instant createdAt = Instant.EPOCH.plus(epochMicros, ChronoUnit.MICROS);
             UUID id = UUID.fromString(parts[2]);
             return new NotificationCursor(read, createdAt, id);

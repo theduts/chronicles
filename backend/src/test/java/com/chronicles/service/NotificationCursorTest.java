@@ -79,4 +79,40 @@ class NotificationCursorTest {
         assertThatThrownBy(() -> NotificationCursor.decode("   "))
                 .isInstanceOf(ResponseStatusException.class);
     }
+
+    @Test
+    @DisplayName("WR-07: timestamps fora dos limites aceitos pelo PostgreSQL retornam 400 e limites exatos são válidos")
+    void decodeOutOfRangeTimestampsThrowsBadRequest() {
+        UUID id = UUID.randomUUID();
+
+        // Limites exatos são válidos
+        String epochMin = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(("false|0|" + id).getBytes(StandardCharsets.UTF_8));
+        assertThat(NotificationCursor.decode(epochMin).createdAt()).isEqualTo(Instant.EPOCH);
+
+        String epochMax = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(("true|" + NotificationCursor.MAX_EPOCH_MICROS + "|" + id).getBytes(StandardCharsets.UTF_8));
+        assertThat(NotificationCursor.decode(epochMax).createdAt())
+                .isEqualTo(Instant.parse("9999-12-31T23:59:59.999999Z"));
+
+        // Valores fora dos limites lançam 400 "Cursor inválido."
+        long[] invalidMicros = {
+                -1L,
+                -900_000_000_000_000_000L,
+                Long.MIN_VALUE,
+                NotificationCursor.MAX_EPOCH_MICROS + 1L,
+                Long.MAX_VALUE
+        };
+        for (long micros : invalidMicros) {
+            String encoded = Base64.getUrlEncoder().withoutPadding()
+                    .encodeToString(("false|" + micros + "|" + id).getBytes(StandardCharsets.UTF_8));
+            assertThatThrownBy(() -> NotificationCursor.decode(encoded))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(ex -> {
+                        ResponseStatusException rse = (ResponseStatusException) ex;
+                        assertThat(rse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                        assertThat(rse.getReason()).isEqualTo("Cursor inválido.");
+                    });
+        }
+    }
 }

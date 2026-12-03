@@ -435,6 +435,14 @@ class NotificationControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.detail").value("Cursor inválido."));
+
+        // WR-07: cursor com timestamp fora dos limites do PostgreSQL deve responder 400 (nunca 500)
+        String outOfRangeCursor = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(("false|-900000000000000000|" + UUID.randomUUID()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        mockMvc.perform(get("/api/notifications?cursor=" + outOfRangeCursor)
+                        .header(HttpHeaders.AUTHORIZATION, token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Cursor inválido."));
     }
 
     @Test
