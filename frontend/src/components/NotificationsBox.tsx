@@ -91,6 +91,8 @@ export default function NotificationsBox({
 
   const markRead = useMarkNotificationRead();
   const markAllRead = useMarkAllNotificationsRead();
+  const isMarkingAny = markRead.isPending || markAllRead.isPending;
+  const markingLockRef = useRef(false);
 
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLLIElement>(null);
@@ -127,9 +129,22 @@ export default function NotificationsBox({
     };
   }, [isOpen, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
+  const handleMarkRead = (item: NotificationItem) => {
+    if (isMarkingAny || markingLockRef.current) return;
+    markingLockRef.current = true;
+    markRead.mutate(item, {
+      onSettled: () => {
+        markingLockRef.current = false;
+      },
+    });
+  };
+
   const handleMarkAll = () => {
+    if (isMarkingAny || markingLockRef.current) return;
+    markingLockRef.current = true;
     markAllRead.mutate(undefined, {
       onSettled: () => {
+        markingLockRef.current = false;
         scrollContainerRef.current?.focus();
       },
     });
@@ -156,7 +171,7 @@ export default function NotificationsBox({
           variant="primary-ghost"
           size="sm"
           hideLabelOnMobile={false}
-          disabled={!countData || unreadInfoCount === 0 || markAllRead.isPending}
+          disabled={!countData || unreadInfoCount === 0 || isMarkingAny}
           onClick={handleMarkAll}
         />
       </div>
@@ -216,8 +231,8 @@ export default function NotificationsBox({
                 <li
                   key={item.id}
                   onClick={() => {
-                    if (isInformationalUnread) {
-                      markRead.mutate(item);
+                    if (isInformationalUnread && !isMarkingAny) {
+                      handleMarkRead(item);
                     }
                   }}
                   className={`p-4 flex gap-3 transition-opacity duration-200 motion-reduce:transition-none ${
@@ -339,10 +354,10 @@ export default function NotificationsBox({
                           aria-label="Marcar como lida"
                           title="Marcar como lida"
                           className="w-11 h-11 sm:w-8 sm:h-8 shrink-0 text-on-surface-variant hover:text-primary"
-                          disabled={markRead.isPending}
+                          disabled={isMarkingAny}
                           onClick={(e) => {
                             e.stopPropagation();
-                            markRead.mutate(item);
+                            handleMarkRead(item);
                           }}
                         />
                       </div>
