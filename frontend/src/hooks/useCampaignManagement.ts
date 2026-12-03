@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '../services/api';
+import { NOTIFICATIONS_KEY } from './useNotifications';
+import { REVIEW_TICKETS_KEY } from './useReviewTickets';
 
 export interface PendingInvite {
   id: string;
@@ -24,6 +26,8 @@ function invalidateMembership(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: ['characters'] });
   queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
   queryClient.invalidateQueries({ queryKey: ['campaigns-for-character'] });
+  queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+  queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
 }
 
 /** Convites pendentes de uma campanha, visíveis ao Mestre. */

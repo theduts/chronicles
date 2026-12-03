@@ -19,6 +19,8 @@ import {
   useRemovePlayer,
 } from '../hooks/useCampaignManagement';
 import { formatTicketDate } from './ReviewTicketDiff';
+import { NOTIFICATIONS_KEY } from '../hooks/useNotifications';
+import { REVIEW_TICKETS_KEY } from '../hooks/useReviewTickets';
 import { characterPhraseParts } from '../utils/characterPhrase';
 import CustomSelect from './CustomSelect';
 import Modal from './Modal';
@@ -201,6 +203,8 @@ export default function CampaignsView({
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaigns-for-character'] });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+      queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
     },
   });
 
@@ -251,6 +255,7 @@ export default function CampaignsView({
     },
     onSuccess: (joinedCamp) => {
       queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
       if (joinedCamp?.id) {
         setCampaigns(prev => {
           const exists = prev.some(c => c.id === joinedCamp.id);
