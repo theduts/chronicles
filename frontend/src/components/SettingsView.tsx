@@ -20,6 +20,7 @@ interface SettingsViewProps {
   isDarkMode: boolean;
   setIsDarkMode: (val: boolean) => void;
   onReviewRequest?: (campaignId: string) => void;
+  reviewingCampaignId?: string | null;
 }
 
 export default function SettingsView({
@@ -32,6 +33,7 @@ export default function SettingsView({
   isDarkMode,
   setIsDarkMode,
   onReviewRequest,
+  reviewingCampaignId,
 }: SettingsViewProps) {
   // Read theme and settings directly from localStorage or default
 
@@ -134,7 +136,11 @@ export default function SettingsView({
             <div className="lg:col-span-7 space-y-8">
 
               {/* Subsection: Notificações */}
-              <NotificationsBox isOpen={isOpen} onReview={onReviewRequest} />
+              <NotificationsBox
+                isOpen={isOpen}
+                onReview={onReviewRequest}
+                reviewingCampaignId={reviewingCampaignId}
+              />
 
               {/* Subsection: Aparência Visual (Theme Toggle) */}
               <section className="space-y-4 bg-surface-container-low border border-outline-variant/40 p-5 rounded-none">

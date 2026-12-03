@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import axios from 'axios';
 import { QueryClientProvider, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { queryClient } from './queryClient';
 import { api, setCampaignAccessLostHandler } from './services/api';
@@ -31,9 +32,13 @@ import { usePendingReviewCount, pendingReviewBadgeLabel } from './hooks/useRevie
 import { useViewModeMutation } from './hooks/useViewModeMutation';
 import CountBadge from './components/common/CountBadge';
 
-export async function fetchCampaignsForRole(role: 'player' | 'dm'): Promise<Campaign[]> {
+export async function fetchCampaignsForRole(
+  role: 'player' | 'dm',
+  options?: { skipGlobalErrorToast?: boolean }
+): Promise<Campaign[]> {
   const response = await api.get<any[]>('/campaigns', {
     params: { role },
+    skipGlobalErrorToast: options?.skipGlobalErrorToast,
   });
   return response.data.map((c) => ({
     id: String(c.id),
@@ -162,6 +167,8 @@ function MainApp() {
   const { setViewMode } = useViewModeMutation();
   const [charactersViewKey, setCharactersViewKey] = useState(0);
   const [pendingScrollToCentral, setPendingScrollToCentral] = useState(false);
+  const reviewingCampaignRef = useRef(false);
+  const [reviewingCampaignId, setReviewingCampaignId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!pendingScrollToCentral || activeScreen !== 'characters') {
@@ -188,10 +195,13 @@ function MainApp() {
   }, [pendingScrollToCentral, activeScreen]);
 
   const handleReviewFromNotification = async (campaignId: string) => {
+    if (reviewingCampaignRef.current) return;
+    reviewingCampaignRef.current = true;
+    setReviewingCampaignId(campaignId);
     try {
       const dmCampaigns = await queryClient.fetchQuery({
         queryKey: ['campaigns', 'dm'],
-        queryFn: () => fetchCampaignsForRole('dm'),
+        queryFn: () => fetchCampaignsForRole('dm', { skipGlobalErrorToast: true }),
         staleTime: 0,
       });
 
@@ -210,17 +220,24 @@ function MainApp() {
 
       if (lastCampaignDm !== campaignId) {
         setLastCampaign('dm', campaignId);
-        api.patch('/users/me/last-campaign', { mode: 'DM', campaignId }).catch((err) => {
-          console.error('Falha ao persistir última campanha:', err);
-        });
+        api
+          .patch('/users/me/last-campaign', { mode: 'DM', campaignId }, { skipGlobalErrorToast: true })
+          .catch((err) => {
+            console.error('Falha ao persistir última campanha:', err);
+          });
       }
 
       setCharactersViewKey((prev) => prev + 1);
       setActiveScreen('characters');
       setPendingScrollToCentral(true);
     } catch (err) {
-      toast.error('Esta campanha não está mais disponível.');
+      if (!axios.isAxiosError(err) || err.response?.status !== 401) {
+        toast.error('Não foi possível abrir a campanha. Tente novamente.');
+      }
       queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+    } finally {
+      reviewingCampaignRef.current = false;
+      setReviewingCampaignId(null);
     }
   };
 
@@ -855,6 +872,7 @@ function MainApp() {
           characters={characters}
           notes={notes}
           onReviewRequest={handleReviewFromNotification}
+          reviewingCampaignId={reviewingCampaignId}
           user={{
             name: user?.name || user?.username || '',
             email: user?.email || '',

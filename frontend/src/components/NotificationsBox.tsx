@@ -41,6 +41,7 @@ import {
 interface NotificationsBoxProps {
   isOpen: boolean;
   onReview?: (campaignId: string) => void;
+  reviewingCampaignId?: string | null;
 }
 
 function getNotificationIcon(type: NotificationType) {
@@ -68,7 +69,11 @@ function getNotificationIcon(type: NotificationType) {
   }
 }
 
-export default function NotificationsBox({ isOpen, onReview }: NotificationsBoxProps) {
+export default function NotificationsBox({
+  isOpen,
+  onReview,
+  reviewingCampaignId,
+}: NotificationsBoxProps) {
   const {
     data,
     isLoading,
@@ -302,12 +307,19 @@ export default function NotificationsBox({ isOpen, onReview }: NotificationsBoxP
                     {isActionableReview && (
                       <div className="flex gap-2 w-full sm:w-auto shrink-0">
                         <ActionButton
-                          icon={Eye}
+                          icon={
+                            reviewingCampaignId === item.campaignId ? (
+                              <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                            ) : (
+                              Eye
+                            )
+                          }
                           label="Revisar"
                           variant="primary"
                           size="sm"
                           hideLabelOnMobile={false}
                           className="flex-1 sm:flex-none"
+                          disabled={reviewingCampaignId != null}
                           onClick={(e) => {
                             e.stopPropagation();
                             if (item.campaignId && onReview) {
