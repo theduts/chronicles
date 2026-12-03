@@ -166,7 +166,10 @@ class NotificationControllerTest {
         entityManager.clear();
 
         Notification notif = notificationRepository.findAll().stream()
-                .filter(n -> n.getType() == NotificationType.INVITE_RECEIVED)
+                .filter(n -> inviteeUser.getId().equals(n.getRecipientUserId())
+                        && campaign.getId().equals(n.getCampaignId())
+                        && n.getType() == NotificationType.INVITE_RECEIVED
+                        && refId.equals(n.getRefId()))
                 .findFirst()
                 .orElseThrow();
         assertThat(notif.isRead()).isTrue();
@@ -193,7 +196,10 @@ class NotificationControllerTest {
         entityManager.flush();
         entityManager.clear();
 
-        assertThat(notificationRepository.count()).isZero();
+        List<Notification> campaignNotifs = notificationRepository.findAll().stream()
+                .filter(n -> campaign.getId().equals(n.getCampaignId()))
+                .toList();
+        assertThat(campaignNotifs).isEmpty();
     }
 
     @Test

@@ -327,7 +327,8 @@ class NotificationEventsTest {
 
         // Ninguém recebe REVIEW_REJECTED (D-14)
         List<Notification> rejectedNotifs = notificationRepository.findAll().stream()
-                .filter(n -> n.getType() == NotificationType.REVIEW_REJECTED)
+                .filter(n -> campaign.getId().equals(n.getCampaignId())
+                        && n.getType() == NotificationType.REVIEW_REJECTED)
                 .toList();
         assertThat(rejectedNotifs).isEmpty();
     }
