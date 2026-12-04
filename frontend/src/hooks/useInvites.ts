@@ -1,37 +1,12 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { api } from '../services/api';
 import { NOTIFICATIONS_KEY } from './useNotifications';
-
-export interface ReceivedInvite {
-  id: string;
-  campaignId: string;
-  campaignName: string;
-  dmName: string;
-  createdAt: string;
-  expiresAt: string;
-}
 
 export type InviteActionTarget = {
   id: string;
   campaignName: string;
 };
-
-export const INVITES_KEY = ['invites'] as const;
-
-/** Convites pendentes recebidos pelo usuário logado (nunca expõe e-mail do Mestre). */
-export function useReceivedInvites(enabled = true) {
-  return useQuery<ReceivedInvite[]>({
-    queryKey: [...INVITES_KEY, 'received'],
-    queryFn: async () => {
-      const response = await api.get<ReceivedInvite[]>('/invites');
-      return response.data;
-    },
-    enabled,
-    // O QueryClient global desliga o refetch ao focar a janela; convites precisam dele (D-07).
-    refetchOnWindowFocus: true,
-  });
-}
 
 const EXPIRED_MESSAGE = 'Este convite expirou. Peça ao Mestre para convidar você de novo.';
 const CAMPAIGN_FULL_MESSAGE = 'Campanha cheia. O convite continua pendente; tente de novo quando abrir uma vaga.';
@@ -73,12 +48,10 @@ export function useAcceptInvite() {
       toast.success(`Você entrou em ${invite.campaignName}`);
       queryClient.invalidateQueries({ queryKey: ['campaigns'] });
       queryClient.invalidateQueries({ queryKey: ['campaigns-for-character'] });
-      queryClient.invalidateQueries({ queryKey: INVITES_KEY });
       queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
     },
     onError: (err: any) =>
       handleInviteError(err, () => {
-        queryClient.invalidateQueries({ queryKey: INVITES_KEY });
         queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
       }),
   });
@@ -94,12 +67,10 @@ export function useDeclineInvite() {
     },
     onSuccess: () => {
       toast.info('Convite recusado');
-      queryClient.invalidateQueries({ queryKey: INVITES_KEY });
       queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
     },
     onError: (err: any) =>
       handleInviteError(err, () => {
-        queryClient.invalidateQueries({ queryKey: INVITES_KEY });
         queryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
       }),
   });
