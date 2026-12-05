@@ -45,6 +45,15 @@ public class CharacterReviewTicket {
     @Builder.Default
     private ReviewTicketStatus status = ReviewTicketStatus.PENDING;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ticket_type", nullable = false, length = 16)
+    @Builder.Default
+    private ReviewTicketType ticketType = ReviewTicketType.EDIT;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "entry_integrity", length = 24)
+    private EntryIntegrityStatus entryIntegrity;
+
     @Generated(event = EventType.INSERT)
     @Column(name = "ticket_number", insertable = false, updatable = false)
     private Long ticketNumber;

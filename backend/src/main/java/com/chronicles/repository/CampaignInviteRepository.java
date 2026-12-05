@@ -41,6 +41,9 @@ public interface CampaignInviteRepository extends JpaRepository<CampaignInvite, 
     Optional<CampaignInvite> findFirstByCampaignIdAndInviteeIdAndStatus(
             UUID campaignId, UUID inviteeId, CampaignInviteStatus status);
 
+    @Query("SELECT i.id FROM CampaignInvite i WHERE i.invitee.id = :userId OR i.invitedBy.id = :userId")
+    List<UUID> findIdsByInviteeOrInvitedBy(@Param("userId") UUID userId);
+
     /**
      * Cancela o PENDING já expirado do par (campanha, convidado). O update em lote faz flush antes,
      * evitando que o Hibernate rode o INSERT do novo PENDING antes do UPDATE contra o índice único parcial.

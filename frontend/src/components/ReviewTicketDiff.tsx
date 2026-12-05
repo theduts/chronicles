@@ -1,5 +1,5 @@
 import React from 'react';
-import { ReviewTicketChanges, ReviewTicketStatus } from '../types';
+import { EntryIntegrityStatus, ReviewTicketChanges, ReviewTicketStatus, ReviewTicketType } from '../types';
 
 type Leaf = { last: unknown; new: unknown };
 type Modification = 'ADICAO' | 'REMOCAO' | 'ALTERACAO';
@@ -35,16 +35,22 @@ const SECTIONS: { title: string; keys: string[] }[] = [
   { title: 'Atributos', keys: ['attributes', 'statusPoints', 'protection'] },
   { title: 'Magia', keys: ['isMagic', 'focusAllocation', 'spells', 'has_pending_magic_enchant'] },
   { title: 'Perícias', keys: ['skills'] },
-  { title: 'Aprimoramentos', keys: ['aprimoramentosPositivos', 'aprimoramentosNegativos', 'descricaoEfeitos'] },
+  { title: 'Aprimoramentos', keys: ['aprimoramentosPositivos', 'aprimoramentosNegativos'] },
   { title: 'Companheiros', keys: ['companionAnimal', 'montariaEspecial', 'familiar'] },
   { title: 'Inventário', keys: ['armaPreferencialVinculo', 'armors', 'items'] },
-  { title: 'Tesouro', keys: ['treasure'] },
   { title: 'Background', keys: ['background'] },
 ];
 const OTHER_SECTION = 'Outros';
 
-// Campos que não passam por aprovação do Mestre e, portanto, não entram no resumo.
-const HIDDEN_FIELDS = ['portraitUrl'];
+// Campos que não passam por aprovação do Mestre e, portanto, não entram no resumo (inclui tickets legados).
+const HIDDEN_FIELDS = ['portraitUrl', 'treasure', 'descricaoEfeitos'];
+const HIDDEN_PATHS = [
+  'statusPoints/vida/danoSofrido',
+  'statusPoints/psi/esforcoMental',
+  'statusPoints/psi/estadoMental',
+  'statusPoints/heroicos/danoSofrido',
+  'statusPoints/magia/magiaExaurida',
+];
 
 const sectionIndexOf = (top: string): number => {
   const i = SECTIONS.findIndex((sec) => sec.keys.includes(top));
@@ -52,17 +58,24 @@ const sectionIndexOf = (top: string): number => {
 };
 const sectionTitleOf = (top: string): string => SECTIONS[sectionIndexOf(top)]?.title ?? OTHER_SECTION;
 
+// Campos internos/espelhados de atributos ocultados no resumo; exibe apenas as 4 colunas visíveis na tabela da ficha.
+const ATTRIBUTE_VISIBLE_FIELDS = ['pontosGastos', 'penalidade', 'bonusRacial', 'pctAmpliado'];
+
 const ATTRIBUTE_ORDER = ['for', 'con', 'des', 'agi', 'int', 'per', 'will', 'car'];
 const STATUS_ORDER = ['vida', 'heroicos', 'magia', 'fe', 'psi', 'willPoints'];
 
 /** Posição relativa dentro da seção: ordem da ficha para chaves de nível superior e sub-blocos conhecidos. */
-function rankOf(row: DiffRow): [number, number, number] {
+function rankOf(row: DiffRow): [number, number, number, number] {
   const sec = sectionIndexOf(row.top);
   const keys = sec < SECTIONS.length ? SECTIONS[sec].keys : [];
   const topRank = keys.includes(row.top) ? keys.indexOf(row.top) : 0;
   const order = row.top === 'attributes' ? ATTRIBUTE_ORDER : row.top === 'statusPoints' ? STATUS_ORDER : [];
   const subRank = order.includes(row.sub) ? order.indexOf(row.sub) : 0;
-  return [sec, topRank, subRank];
+  const leaf = row.key.split('/')[2] ?? '';
+  const leafRank = row.top === 'attributes' && ATTRIBUTE_VISIBLE_FIELDS.includes(leaf)
+    ? ATTRIBUTE_VISIBLE_FIELDS.indexOf(leaf)
+    : 0;
+  return [sec, topRank, subRank, leafRank];
 }
 
 // Listas cujos filhos são itens identificados por nome (perícias, magias...).
@@ -93,12 +106,25 @@ const FIELD_LABELS: Record<string, string> = {
   ouro: 'ouro', prata: 'prata', bronze: 'bronze',
   gasto: 'gasto', atributo: 'atributo', atkGasto: 'gasto em ataque', defGasto: 'gasto em defesa',
   chosenSubgroup: 'subgrupo escolhido', pontosGratis: 'pontos grátis', sliderVal: 'ajuste', cost: 'custo',
+  // Magias e distribuição de Focus.
+  baseCost: 'custo base', focus: 'focus', range: 'alcance', baseRange: 'alcance base',
+  duration: 'duração', description: 'descrição', criar: 'Criar', controlar: 'Controlar', entender: 'Entender',
+  caminhosValores: 'caminhos', caminhos: 'caminhos', caminhoNome: 'caminho principal', caminhoValor: 'valor do caminho principal',
+  // Efeitos de aprimoramento vinculados a uma arma/item do inventário.
+  hasAcuideArma: 'efeito Acuidade com Arma',
+  hasArmaPreferencial: 'efeito Arma Preferencial',
+  hasAcertoCritico: 'efeito Acerto Crítico Aprimorado',
+  acertoCriticoLevel: 'nível de Acerto Crítico Aprimorado',
+  hasArmaAmuletoMagico: 'efeito Arma ou Amuleto Mágico',
+  armaAmuletoMagicoLevel: 'nível de Arma ou Amuleto Mágico',
+  hasArmaAmuletoMaldito: 'efeito Arma ou Amuleto Maldito',
+  armaAmuletoMalditoLevel: 'nível de Arma ou Amuleto Maldito',
 };
 
 const humanize = (key: string): string =>
   FIELD_LABELS[key] ?? key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase();
 
-const IGNORED_ITEM_FIELDS = ['name', 'group', 'chosenSubgroup', 'id', 'subgrupos', 'pointsToInsert'];
+const IGNORED_ITEM_FIELDS = ['name', 'group', 'chosenSubgroup', 'id', 'subgrupos', 'pointsToInsert', 'isEquipped'];
 
 /** Resumo legível de um item de lista (perícia, magia, armadura...) em uma linha. */
 function summarizeItem(item: Record<string, unknown>): string {
@@ -124,14 +150,18 @@ const modOf = (last: unknown, next: unknown): Modification =>
 
 function leafRows(field: string, key: string, leaf: Leaf): DiffRow[] {
   const [top = '', sub = ''] = key.split('/');
+  // Flag ausente → false (ou o inverso) não é mudança real; cobre tickets gravados antes do filtro no backend.
+  if ((isEmpty(leaf.last) && leaf.new === false) || (isEmpty(leaf.new) && leaf.last === false)) return [];
   const lastArr = Array.isArray(leaf.last) ? leaf.last : [];
   const newArr = Array.isArray(leaf.new) ? leaf.new : [];
   const isTextList = (arr: unknown[]) => arr.every((v) => typeof v === 'string');
 
-  // Listas de textos (ex.: aprimoramentos): uma linha por item adicionado/removido.
+  // Listas de textos (ex.: aprimoramentos): uma linha por item adicionado/removido, ignorando slots vazios legados.
   if ((Array.isArray(leaf.last) || Array.isArray(leaf.new)) && isTextList(lastArr) && isTextList(newArr)) {
-    const added = newArr.filter((v) => !lastArr.includes(v));
-    const removed = lastArr.filter((v) => !newArr.includes(v));
+    const cleanLast = lastArr.filter((v) => String(v).trim() !== '');
+    const cleanNew = newArr.filter((v) => String(v).trim() !== '');
+    const added = cleanNew.filter((v) => !cleanLast.includes(v));
+    const removed = cleanLast.filter((v) => !cleanNew.includes(v));
     return [
       ...added.map((v, i): DiffRow => ({ key: `${key}+${i}`, top, sub, field, mod: 'ADICAO', original: '—', proposed: String(v) })),
       ...removed.map((v, i): DiffRow => ({ key: `${key}-${i}`, top, sub, field, mod: 'REMOCAO', original: String(v), proposed: '—' })),
@@ -165,6 +195,30 @@ function flatten(changes: ReviewTicketChanges | undefined, path: string[] = [], 
   });
 }
 
+// Efeitos de arma com nível: a linha do nível é absorvida pela do efeito ("efeito Arma ou Amuleto Mágico 1").
+const EFFECT_LEVEL_FIELDS: Record<string, string> = {
+  hasAcertoCritico: 'acertoCriticoLevel',
+  hasArmaAmuletoMagico: 'armaAmuletoMagicoLevel',
+  hasArmaAmuletoMaldito: 'armaAmuletoMalditoLevel',
+};
+
+function mergeEffectLevels(rows: DiffRow[]): DiffRow[] {
+  const byKey = new Map(rows.map((r) => [r.key, r]));
+  const absorbed = new Set<string>();
+  const merged = rows.map((row) => {
+    const parts = row.key.split('/');
+    const levelField = EFFECT_LEVEL_FIELDS[parts[parts.length - 1]];
+    if (!levelField) return row;
+    const levelKey = [...parts.slice(0, -1), levelField].join('/');
+    const levelRow = byKey.get(levelKey);
+    if (!levelRow) return row;
+    absorbed.add(levelKey);
+    const level = levelRow.proposed !== '—' ? levelRow.proposed : levelRow.original;
+    return level === '—' ? row : { ...row, field: `${row.field} ${level}` };
+  });
+  return merged.filter((row) => !absorbed.has(row.key));
+}
+
 const MOD_STYLES: Record<Modification, { label: string; className: string }> = {
   ADICAO: { label: 'Adição', className: 'text-emerald-700 dark:text-emerald-300' },
   REMOCAO: { label: 'Remoção', className: 'text-red-700 dark:text-red-300' },
@@ -172,10 +226,17 @@ const MOD_STYLES: Record<Modification, { label: string; className: string }> = {
 };
 
 export function ReviewTicketDiff({ changes }: { changes?: ReviewTicketChanges }) {
-  const rows = flatten(changes)
-    .filter((row) => !HIDDEN_FIELDS.includes(row.top))
+  const rows = mergeEffectLevels(flatten(changes))
+    .filter((row) => {
+      if (HIDDEN_FIELDS.includes(row.top) || HIDDEN_PATHS.includes(row.key)) return false;
+      if (row.top === 'attributes') {
+        const attrField = row.key.split('/')[2];
+        if (attrField && !ATTRIBUTE_VISIBLE_FIELDS.includes(attrField)) return false;
+      }
+      return true;
+    })
     .map((row, index) => ({ row, index, rank: rankOf(row) }))
-    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2] || a.index - b.index)
+    .sort((a, b) => a.rank[0] - b.rank[0] || a.rank[1] - b.rank[1] || a.rank[2] - b.rank[2] || a.rank[3] - b.rank[3] || a.index - b.index)
     .map(({ row }) => row);
 
   if (rows.length === 0) {
@@ -269,6 +330,65 @@ export function ReviewTicketStatusBadge({ status }: { status: ReviewTicketStatus
     <span className={`text-micro font-bold font-sans uppercase px-2 py-0.5 tracking-wider border ${className}`}>
       {label}
     </span>
+  );
+}
+
+export function ReviewTicketTypeBadge({ ticketType }: { ticketType?: ReviewTicketType }) {
+  if (ticketType !== 'ENTRY') return null;
+  return (
+    <span className="text-micro font-bold font-sans uppercase px-2 py-0.5 tracking-wider border bg-primary/15 text-primary border-primary/40">
+      Entrada na Campanha
+    </span>
+  );
+}
+
+const ENTRY_INTEGRITY_META: Record<
+  EntryIntegrityStatus,
+  { badgeLabel: string; badgeClass: string; bannerClass: string; message: string; icon: string }
+> = {
+  FIRST_ENTRY: {
+    badgeLabel: 'Primeira entrada',
+    badgeClass: 'bg-surface-container-highest text-on-surface-variant border-outline-variant/60',
+    bannerClass: 'bg-surface-container-low border-outline-variant/50 text-on-surface-variant',
+    message: 'Primeira entrada — revisar ficha completa.',
+    icon: 'person_add',
+  },
+  UNCHANGED_REENTRY: {
+    badgeLabel: 'Reingresso íntegro',
+    badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-400 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-500/50',
+    bannerClass: 'bg-emerald-50 border-emerald-400/70 text-emerald-950 dark:bg-emerald-950/40 dark:border-emerald-500/40 dark:text-emerald-200',
+    message: 'Reingresso sem alterações desde a última saída.',
+    icon: 'verified_user',
+  },
+  MODIFIED_REENTRY: {
+    badgeLabel: 'Reingresso alterado',
+    badgeClass: 'bg-amber-100 text-amber-950 border-amber-500 dark:bg-red-950/70 dark:text-amber-200 dark:border-amber-500/70',
+    bannerClass: 'bg-amber-50 border-amber-500/80 text-amber-950 dark:bg-red-950/50 dark:border-amber-500/60 dark:text-amber-200',
+    message: 'Reingresso com alterações — esta ficha já participou desta campanha e foi modificada enquanto esteve desvinculada.',
+    icon: 'gpp_maybe',
+  },
+};
+
+export function EntryIntegrityBadge({ integrity }: { integrity?: EntryIntegrityStatus | null }) {
+  if (!integrity) return null;
+  const meta = ENTRY_INTEGRITY_META[integrity];
+  if (!meta) return null;
+  return (
+    <span className={`text-micro font-bold font-sans uppercase px-2 py-0.5 tracking-wider border ${meta.badgeClass}`}>
+      {meta.badgeLabel}
+    </span>
+  );
+}
+
+export function EntryIntegrityBanner({ integrity }: { integrity?: EntryIntegrityStatus | null }) {
+  if (!integrity) return null;
+  const meta = ENTRY_INTEGRITY_META[integrity];
+  if (!meta) return null;
+  return (
+    <div className={`border p-3 flex items-start gap-2.5 text-xs font-sans leading-relaxed ${meta.bannerClass}`}>
+      <span className="material-symbols-outlined text-base shrink-0 mt-0.5">{meta.icon}</span>
+      <span>{meta.message}</span>
+    </div>
   );
 }
 

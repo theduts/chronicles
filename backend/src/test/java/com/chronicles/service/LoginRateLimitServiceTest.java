@@ -6,7 +6,6 @@ import com.chronicles.repository.LoginAttemptRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -15,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -57,6 +57,10 @@ class LoginRateLimitServiceTest {
         }
     }
 
+    private static String key(String ip, String identifier) {
+        return ip + "#" + identifier;
+    }
+
     @BeforeEach
     void setUp() {
         repository = mock(LoginAttemptRepository.class);
@@ -64,22 +68,45 @@ class LoginRateLimitServiceTest {
         service = new LoginRateLimitService(repository, clock);
         storage = new HashMap<>();
 
-        // Wire mock repository to act as an in-memory storage for realistic continuous escalation
-        when(repository.findByIpAddressAndIdentifier(anyString(), anyString())).thenAnswer(invocation -> {
+        // Mock repository backed by an in-memory map, mirroring the SQL semantics of the real queries
+        when(repository.findByIpAddressAndIdentifier(anyString(), anyString())).thenAnswer(invocation ->
+                Optional.ofNullable(storage.get(key(invocation.getArgument(0), invocation.getArgument(1)))));
+
+        // INSERT ... ON CONFLICT DO UPDATE SET attempt_count = attempt_count + 1 RETURNING attempt_count
+        // (as regras de zerar a janela são cobertas contra o banco real em LoginLayeredRateLimitTest)
+        org.mockito.stubbing.Answer<Integer> increment = invocation -> {
             String ip = invocation.getArgument(0);
             String id = invocation.getArgument(1);
-            return Optional.ofNullable(storage.get(ip + "#" + id));
-        });
+            Instant now = invocation.getArgument(2);
+            LoginAttempt attempt = storage.computeIfAbsent(key(ip, id), k -> LoginAttempt.builder()
+                    .ipAddress(ip)
+                    .identifier(id)
+                    .attemptCount(0)
+                    .firstAttemptAt(now)
+                    .build());
+            attempt.setAttemptCount(attempt.getAttemptCount() + 1);
+            attempt.setLastAttemptAt(now);
+            return attempt.getAttemptCount();
+        };
+        when(repository.incrementFailure(anyString(), anyString(), any(Instant.class), any(Instant.class))).thenAnswer(increment);
+        when(repository.incrementFailureFixedWindow(anyString(), anyString(), any(Instant.class), any(Instant.class))).thenAnswer(increment);
 
-        when(repository.save(any(LoginAttempt.class))).thenAnswer(invocation -> {
-            LoginAttempt attempt = invocation.getArgument(0);
-            storage.put(attempt.getIpAddress() + "#" + attempt.getIdentifier(), attempt);
-            return attempt;
+        // UPDATE ... SET blocked_until = GREATEST(COALESCE(blocked_until, :until), :until)
+        when(repository.extendBlock(anyString(), anyString(), any(Instant.class))).thenAnswer(invocation -> {
+            LoginAttempt attempt = storage.get(key(invocation.getArgument(0), invocation.getArgument(1)));
+            if (attempt == null) {
+                return 0;
+            }
+            Instant until = invocation.getArgument(2);
+            if (attempt.getBlockedUntil() == null || attempt.getBlockedUntil().isBefore(until)) {
+                attempt.setBlockedUntil(until);
+            }
+            return 1;
         });
 
         doAnswer(invocation -> {
             LoginAttempt attempt = invocation.getArgument(0);
-            storage.remove(attempt.getIpAddress() + "#" + attempt.getIdentifier());
+            storage.remove(key(attempt.getIpAddress(), attempt.getIdentifier()));
             return null;
         }).when(repository).delete(any(LoginAttempt.class));
     }
@@ -90,16 +117,30 @@ class LoginRateLimitServiceTest {
         String ip = "10.0.0.1";
         String email = "test@chronicles.com";
 
-        service.recordFailure(ip, email);
-        assertThat(storage.get(ip + "#" + email).getAttemptCount()).isEqualTo(1);
-        assertThat(storage.get(ip + "#" + email).getBlockedUntil()).isNull();
+        assertThat(service.recordFailure(ip, email)).isEmpty();
+        assertThat(storage.get(key(ip, email)).getAttemptCount()).isEqualTo(1);
+        assertThat(storage.get(key(ip, email)).getBlockedUntil()).isNull();
 
-        service.recordFailure(ip, email);
-        assertThat(storage.get(ip + "#" + email).getAttemptCount()).isEqualTo(2);
-        assertThat(storage.get(ip + "#" + email).getBlockedUntil()).isNull();
+        assertThat(service.recordFailure(ip, email)).isEmpty();
+        assertThat(storage.get(key(ip, email)).getAttemptCount()).isEqualTo(2);
+        assertThat(storage.get(key(ip, email)).getBlockedUntil()).isNull();
 
         // Check does not throw
         service.checkNotBlocked(ip, email);
+    }
+
+    @Test
+    @DisplayName("recordFailure never throws: the failure must be committed before the caller raises 429")
+    void recordFailureReturnsInsteadOfThrowing() {
+        String ip = "10.0.0.11";
+        String email = "nothrow@chronicles.com";
+
+        for (int i = 0; i < 12; i++) {
+            clock.advance(Duration.ofHours(1));
+            service.recordFailure(ip, email); // would throw before the fix
+        }
+
+        assertThat(storage.get(key(ip, email)).getAttemptCount()).isEqualTo(12);
     }
 
     @Test
@@ -111,14 +152,11 @@ class LoginRateLimitServiceTest {
         service.recordFailure(ip, email);
         service.recordFailure(ip, email);
 
-        assertThatThrownBy(() -> service.recordFailure(ip, email))
-                .isInstanceOf(LoginRateLimitException.class)
-                .satisfies(ex -> {
-                    LoginRateLimitException rateEx = (LoginRateLimitException) ex;
-                    assertThat(rateEx.getRetryAfterSeconds()).isBetween(58L, 60L);
-                });
+        OptionalLong retryAfter = service.recordFailure(ip, email);
+        assertThat(retryAfter).isPresent();
+        assertThat(retryAfter.getAsLong()).isBetween(58L, 60L);
 
-        LoginAttempt attempt = storage.get(ip + "#" + email);
+        LoginAttempt attempt = storage.get(key(ip, email));
         assertThat(attempt.getAttemptCount()).isEqualTo(3);
         assertThat(attempt.getBlockedUntil()).isEqualTo(clock.instant().plus(Duration.ofMinutes(1)));
     }
@@ -132,26 +170,23 @@ class LoginRateLimitServiceTest {
         // Attempts 1 to 3
         service.recordFailure(ip, email);
         service.recordFailure(ip, email);
-        try { service.recordFailure(ip, email); } catch (LoginRateLimitException ignored) {}
+        service.recordFailure(ip, email);
 
         // Advance clock past Tier 1 block of attempt 3
         clock.advance(Duration.ofSeconds(65));
 
         // Attempt 4 (also triggers Tier 1 block: 1 min, as attemptCount is 4 >= 3)
-        try { service.recordFailure(ip, email); } catch (LoginRateLimitException ignored) {}
+        service.recordFailure(ip, email);
 
         // Advance clock past Tier 1 block of attempt 4
         clock.advance(Duration.ofSeconds(65));
 
         // Attempt 5 (Tier 2 block: 5 min)
-        assertThatThrownBy(() -> service.recordFailure(ip, email))
-                .isInstanceOf(LoginRateLimitException.class)
-                .satisfies(ex -> {
-                    LoginRateLimitException rateEx = (LoginRateLimitException) ex;
-                    assertThat(rateEx.getRetryAfterSeconds()).isBetween(298L, 300L);
-                });
+        OptionalLong retryAfter = service.recordFailure(ip, email);
+        assertThat(retryAfter).isPresent();
+        assertThat(retryAfter.getAsLong()).isBetween(298L, 300L);
 
-        LoginAttempt attempt = storage.get(ip + "#" + email);
+        LoginAttempt attempt = storage.get(key(ip, email));
         assertThat(attempt.getAttemptCount()).isEqualTo(5);
         assertThat(attempt.getBlockedUntil()).isEqualTo(clock.instant().plus(Duration.ofMinutes(5)));
     }
@@ -165,28 +200,38 @@ class LoginRateLimitServiceTest {
         // Fast-forward attempts to 9
         for (int i = 1; i <= 9; i++) {
             clock.advance(Duration.ofMinutes(10)); // past any intermediate block
-            try {
-                service.recordFailure(ip, email);
-            } catch (LoginRateLimitException ignored) {}
+            service.recordFailure(ip, email);
         }
 
         clock.advance(Duration.ofMinutes(10));
 
         // Attempt 10: 30 minutes
-        assertThatThrownBy(() -> service.recordFailure(ip, email))
-                .isInstanceOf(LoginRateLimitException.class)
-                .satisfies(ex -> {
-                    LoginRateLimitException rateEx = (LoginRateLimitException) ex;
-                    assertThat(rateEx.getRetryAfterSeconds()).isBetween(1798L, 1800L);
-                });
+        OptionalLong retryAfter = service.recordFailure(ip, email);
+        assertThat(retryAfter).isPresent();
+        assertThat(retryAfter.getAsLong()).isBetween(1798L, 1800L);
 
-        LoginAttempt attempt = storage.get(ip + "#" + email);
+        LoginAttempt attempt = storage.get(key(ip, email));
         assertThat(attempt.getAttemptCount()).isEqualTo(10);
         assertThat(attempt.getBlockedUntil()).isEqualTo(clock.instant().plus(Duration.ofMinutes(30)));
     }
 
     @Test
-    @DisplayName("checkNotBlocked during active lockout throws exception and performs no additional repository saves")
+    @DisplayName("a shorter block never overwrites a longer one already stored")
+    void shouldNeverShortenAnExistingBlock() {
+        String ip = "10.0.0.12";
+        String email = "noshorten@chronicles.com";
+        Instant longBlock = clock.instant().plus(Duration.ofMinutes(30));
+        storage.put(key(ip, email), LoginAttempt.builder()
+                .ipAddress(ip).identifier(email).attemptCount(2).blockedUntil(longBlock).build());
+
+        // Attempt 3 computes a 1-minute block, which must not replace the 30-minute one
+        service.recordFailure(ip, email);
+
+        assertThat(storage.get(key(ip, email)).getBlockedUntil()).isEqualTo(longBlock);
+    }
+
+    @Test
+    @DisplayName("checkNotBlocked during active lockout throws exception and performs no repository writes")
     void shouldThrowWhenCheckingActiveBlockWithoutPerformingWrites() {
         String ip = "10.0.0.5";
         String email = "lockout@chronicles.com";
@@ -194,14 +239,9 @@ class LoginRateLimitServiceTest {
         // Reach 3 attempts
         service.recordFailure(ip, email);
         service.recordFailure(ip, email);
-        try { service.recordFailure(ip, email); } catch (LoginRateLimitException ignored) {}
+        service.recordFailure(ip, email);
 
-        reset(repository);
-        when(repository.findByIpAddressAndIdentifier(anyString(), anyString())).thenAnswer(invocation -> {
-            String i = invocation.getArgument(0);
-            String id = invocation.getArgument(1);
-            return Optional.ofNullable(storage.get(i + "#" + id));
-        });
+        clearInvocations(repository);
 
         // 30 seconds into the 60s block
         clock.advance(Duration.ofSeconds(30));
@@ -215,7 +255,9 @@ class LoginRateLimitServiceTest {
 
         // Anti-escalation guarantee: checkNotBlocked must never write
         verify(repository, never()).save(any());
-        assertThat(storage.get(ip + "#" + email).getAttemptCount()).isEqualTo(3);
+        verify(repository, never()).incrementFailure(anyString(), anyString(), any(), any());
+        verify(repository, never()).extendBlock(anyString(), anyString(), any());
+        assertThat(storage.get(key(ip, email)).getAttemptCount()).isEqualTo(3);
     }
 
     @Test
@@ -226,7 +268,7 @@ class LoginRateLimitServiceTest {
 
         service.recordFailure(ip, email);
         service.recordFailure(ip, email);
-        try { service.recordFailure(ip, email); } catch (LoginRateLimitException ignored) {}
+        service.recordFailure(ip, email);
 
         // Advance time past the 60s lockout
         clock.advance(Duration.ofSeconds(70));
@@ -245,7 +287,7 @@ class LoginRateLimitServiceTest {
 
         // Lock out ip1 + email1
         for (int i = 0; i < 3; i++) {
-            try { service.recordFailure(ip1, email1); } catch (LoginRateLimitException ignored) {}
+            service.recordFailure(ip1, email1);
         }
 
         // ip1 + email1 is blocked
@@ -267,10 +309,9 @@ class LoginRateLimitServiceTest {
         service.recordFailure(ip, " User@Chronicles.Com ");
         service.recordFailure(ip, "user@chronicles.com");
 
-        assertThatThrownBy(() -> service.recordFailure(ip, "USER@CHRONICLES.COM"))
-                .isInstanceOf(LoginRateLimitException.class);
+        assertThat(service.recordFailure(ip, "USER@CHRONICLES.COM")).isPresent();
 
-        assertThat(storage.get(ip + "#user@chronicles.com").getAttemptCount()).isEqualTo(3);
+        assertThat(storage.get(key(ip, "user@chronicles.com")).getAttemptCount()).isEqualTo(3);
     }
 
     @Test
@@ -281,9 +322,18 @@ class LoginRateLimitServiceTest {
 
         service.recordFailure(ip, email);
         service.recordFailure(ip, email);
-        assertThat(storage.get(ip + "#" + email)).isNotNull();
+        assertThat(storage.get(key(ip, email))).isNotNull();
 
         service.recordSuccess(ip, email);
-        assertThat(storage.get(ip + "#" + email)).isNull();
+        assertThat(storage.get(key(ip, email))).isNull();
+    }
+
+    @Test
+    @DisplayName("identifiers that look like internal keys are escaped injectively")
+    void shouldEscapeIdentifiersThatLookLikeInternalKeys() {
+        assertThat(LoginRateLimitService.normalizeIdentifier("*")).isEqualTo("\\*");
+        assertThat(LoginRateLimitService.normalizeIdentifier(" #Register:H ")).isEqualTo("\\#register:h");
+        assertThat(LoginRateLimitService.normalizeIdentifier("\\*")).isEqualTo("\\\\*");
+        assertThat(LoginRateLimitService.normalizeIdentifier("User@Chronicles.com")).isEqualTo("user@chronicles.com");
     }
 }

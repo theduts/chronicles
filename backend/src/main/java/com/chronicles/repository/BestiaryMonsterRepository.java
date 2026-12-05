@@ -16,4 +16,6 @@ public interface BestiaryMonsterRepository extends JpaRepository<BestiaryMonster
 
     @Query("SELECT b FROM BestiaryMonster b WHERE b.isOfficial = true OR b.campaignId = :campaignId ORDER BY b.name ASC")
     List<BestiaryMonster> findAllAvailableForCampaign(@Param("campaignId") UUID campaignId);
+
+    long countByCampaignIdAndIsOfficialFalse(UUID campaignId);
 }

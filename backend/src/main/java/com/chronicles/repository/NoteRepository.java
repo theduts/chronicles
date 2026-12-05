@@ -13,4 +13,5 @@ public interface NoteRepository extends JpaRepository<Note, UUID> {
     List<Note> findAllByUserIdOrderByCreatedAtDesc(UUID userId);
     List<Note> findAllByCampaignIdOrderByCreatedAtDesc(UUID campaignId);
     Optional<Note> findByIdAndUserId(UUID id, UUID userId);
+    long countByUserId(UUID userId);
 }

@@ -119,8 +119,10 @@ class AdminMediaControllerTest {
         if (playerUser != null) {
             jdbcTemplate.update("DELETE FROM characters WHERE user_id = ?", playerUser.getId());
         }
-        jdbcTemplate.update("DELETE FROM media_assets");
-        jdbcTemplate.update("DELETE FROM media_upload_attempts");
+        jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id IN (?, ?, ?)",
+                playerUser.getId(), dmUser.getId(), adminUser.getId());
+        jdbcTemplate.update("DELETE FROM media_upload_attempts WHERE user_id IN (?, ?, ?)",
+                playerUser.getId(), dmUser.getId(), adminUser.getId());
         if (playerUser != null) {
             userRepository.deleteById(playerUser.getId());
         }

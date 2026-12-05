@@ -14,4 +14,7 @@ public interface CharacterReviewTicketRepository extends JpaRepository<Character
     List<CharacterReviewTicket> findAllByCampaignIdOrderByCreatedAtDesc(UUID campaignId);
     List<CharacterReviewTicket> findByCharacterIdAndStatus(UUID characterId, ReviewTicketStatus status);
     long countByCampaignIdAndStatus(UUID campaignId, ReviewTicketStatus status);
+
+    @org.springframework.data.jpa.repository.Query("SELECT t.id FROM CharacterReviewTicket t WHERE t.player.id = :playerId")
+    List<UUID> findIdsByPlayerId(@org.springframework.data.repository.query.Param("playerId") UUID playerId);
 }

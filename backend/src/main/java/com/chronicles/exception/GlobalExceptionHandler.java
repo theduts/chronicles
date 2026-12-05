@@ -1,6 +1,11 @@
 package com.chronicles.exception;
 
 import lombok.extern.slf4j.Slf4j;
+import jakarta.servlet.http.HttpServletRequest;
+import com.chronicles.security.ClientIpResolver;
+import com.chronicles.service.LoginRateLimitService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -25,13 +30,31 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import java.net.URI;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    @Autowired
+    private LoginRateLimitService loginRateLimitService;
+
+    @Autowired
+    private ClientIpResolver clientIpResolver;
+
+    /**
+     * Entrada do Spring para erros de validação de corpo. Requisições de login inválidas (400) contam na camada
+     * por IP do rate limit (regra 39 do AGENTS.md); a resposta em si vem de {@link #handleValidationException}.
+     */
     @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ProblemDetail handleValidation(MethodArgumentNotValidException ex, HttpServletRequest request) {
+        if ("/api/auth/login".equals(request.getRequestURI())) {
+            loginRateLimitService.recordInvalidRequest(clientIpResolver.resolve(request));
+        }
+        return handleValidationException(ex);
+    }
+
     public ProblemDetail handleValidationException(MethodArgumentNotValidException ex) {
         String detail = "Erro de validação nos campos informados";
         if (ex.getBindingResult().getGlobalErrors() != null && !ex.getBindingResult().getGlobalErrors().isEmpty()) {
@@ -90,6 +113,53 @@ public class GlobalExceptionHandler {
             problemDetail.setProperty("code", coded.getCode());
         }
         return problemDetail;
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ProblemDetail handleDataIntegrityViolation(DataIntegrityViolationException ex) {
+        String message = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : ex.getMessage();
+        String lower = message != null ? message.toLowerCase(Locale.ROOT) : "";
+
+        if (lower.contains("ux_users_username_lower") || lower.contains("users_username")) {
+            ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                    HttpStatus.CONFLICT,
+                    "Este nome de usuário já está em uso."
+            );
+            pd.setTitle("Conflito de Dados");
+            pd.setType(URI.create("https://chronicles.rpg/errors/conflict"));
+            pd.setProperty("timestamp", Instant.now());
+            return pd;
+        }
+        if (lower.contains("idx_users_email_lower") || lower.contains("users_email")) {
+            ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                    HttpStatus.CONFLICT,
+                    "Este e-mail já está em uso."
+            );
+            pd.setTitle("Conflito de Dados");
+            pd.setType(URI.create("https://chronicles.rpg/errors/conflict"));
+            pd.setProperty("timestamp", Instant.now());
+            return pd;
+        }
+        if (lower.contains("duplicate key") || lower.contains("unique constraint") || lower.contains("23505")) {
+            ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                    HttpStatus.CONFLICT,
+                    "Este registro já existe."
+            );
+            pd.setTitle("Conflito de Dados");
+            pd.setType(URI.create("https://chronicles.rpg/errors/conflict"));
+            pd.setProperty("timestamp", Instant.now());
+            return pd;
+        }
+
+        log.error("Unhandled DataIntegrityViolationException", ex);
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                "Ocorreu um erro interno inesperado"
+        );
+        pd.setTitle("Erro Interno do Servidor");
+        pd.setType(URI.create("https://chronicles.rpg/errors/internal-error"));
+        pd.setProperty("timestamp", Instant.now());
+        return pd;
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

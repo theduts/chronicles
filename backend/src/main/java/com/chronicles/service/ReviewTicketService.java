@@ -3,7 +3,9 @@ package com.chronicles.service;
 import com.chronicles.domain.Campaign;
 import com.chronicles.domain.Character;
 import com.chronicles.domain.CharacterReviewTicket;
+import com.chronicles.domain.EntryIntegrityStatus;
 import com.chronicles.domain.ReviewTicketStatus;
+import com.chronicles.domain.ReviewTicketType;
 import com.chronicles.domain.Role;
 import com.chronicles.domain.User;
 import com.chronicles.domain.jsonb.CharacterSheet;
@@ -34,13 +36,32 @@ public class ReviewTicketService {
     private final NotificationService notificationService;
 
     /**
-     * Abre um ticket PENDING para a submissão. Se já existir um ticket pendente para o personagem,
+     * Abre um ticket PENDING do tipo EDIT para a submissão. Se já existir um ticket pendente para o personagem,
      * ele é atualizado com o novo delta (reenvio) em vez de duplicado.
      */
     @Transactional
     public CharacterReviewTicket openTicket(Character character, CharacterSheet proposed, User player) {
         var changes = diffCalculator.diff(baselineSheet(character), proposed);
+        return savePendingTicket(character, player, ReviewTicketType.EDIT, null, changes);
+    }
 
+    /**
+     * Abre um ticket PENDING do tipo ENTRY para aprovação de entrada/reingresso de ficha em campanha.
+     * Gera o diff completo a partir de uma ficha vazia para visualização pelo Mestre.
+     */
+    @Transactional
+    public CharacterReviewTicket openEntryTicket(Character character, EntryIntegrityStatus entryIntegrity, User player) {
+        var changes = diffCalculator.diff(new CharacterSheet(), baselineSheet(character));
+        return savePendingTicket(character, player, ReviewTicketType.ENTRY, entryIntegrity, changes);
+    }
+
+    private CharacterReviewTicket savePendingTicket(
+            Character character,
+            User player,
+            ReviewTicketType ticketType,
+            EntryIntegrityStatus entryIntegrity,
+            com.fasterxml.jackson.databind.JsonNode changes
+    ) {
         CharacterReviewTicket ticket = ticketRepository
                 .findByCharacterIdAndStatus(character.getId(), ReviewTicketStatus.PENDING)
                 .stream().findFirst()
@@ -51,6 +72,8 @@ public class ReviewTicketService {
 
         boolean isNew = ticket.getId() == null;
         ticket.setCampaignId(character.getCampaignId());
+        ticket.setTicketType(ticketType);
+        ticket.setEntryIntegrity(entryIntegrity);
         ticket.setChanges(changes);
         CharacterReviewTicket saved = ticketRepository.save(ticket);
 
@@ -69,15 +92,15 @@ public class ReviewTicketService {
      * Ficha atual para comparação: o JSON da ficha completado com as colunas do personagem
      * (nome, raça, kit, nível, XP), que ficam fora do JSON e gerariam falsas adições.
      */
-    private CharacterSheet baselineSheet(Character character) {
+    CharacterSheet baselineSheet(Character character) {
         CharacterSheet base = character.getSheet() == null
                 ? new CharacterSheet()
                 : objectMapper.convertValue(character.getSheet(), CharacterSheet.class);
-        if (base.getName() == null) base.setName(character.getName());
-        if (base.getRace() == null) base.setRace(character.getRace());
-        if (base.getClassKit() == null) base.setClassKit(character.getClassKit());
-        if (base.getLevel() == null) base.setLevel(character.getCurrentLevel());
-        if (base.getXp() == null) base.setXp(character.getXp());
+        if (character.getName() != null) base.setName(character.getName());
+        if (character.getRace() != null) base.setRace(character.getRace());
+        if (character.getClassKit() != null) base.setClassKit(character.getClassKit());
+        if (character.getCurrentLevel() != null) base.setLevel(character.getCurrentLevel());
+        if (character.getXp() != null) base.setXp(character.getXp());
         return base;
     }
 
@@ -138,7 +161,12 @@ public class ReviewTicketService {
                 .reviewerId(t.getReviewer() != null ? t.getReviewer().getId() : null)
                 .reviewerName(t.getReviewer() != null ? t.getReviewer().getUsername() : null)
                 .status(t.getStatus())
-                .changes(t.getChanges())
+                .ticketType(t.getTicketType() != null ? t.getTicketType() : ReviewTicketType.EDIT)
+                .entryIntegrity(t.getEntryIntegrity())
+                .changes(diffCalculator.relabelLegacyItemKeys(t.getChanges(),
+                        t.getCharacter().getProposedSheet(),
+                        t.getCharacter().getSheet(),
+                        t.getCharacter().getSheetLastLevel()))
                 .dmFeedback(t.getDmFeedback())
                 .createdAt(t.getCreatedAt())
                 .reviewedAt(t.getReviewedAt())

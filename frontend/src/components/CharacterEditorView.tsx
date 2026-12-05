@@ -3229,8 +3229,7 @@ export default function CharacterEditorView({
 
     if (characterId) {
       try {
-        const fullChar = characters.find((c) => c.id === characterId) || editedChar;
-        await updateCharacterCampaign(characterId, val || null, fullChar);
+        await updateCharacterCampaign(characterId, val || null);
         toast.success(val ? 'Personagem vinculado à campanha com sucesso!' : 'Personagem desvinculado da campanha.');
       } catch (err: any) {
         setEditedChar((prev) => ({

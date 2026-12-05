@@ -30,4 +30,7 @@ public interface InviteAttemptRepository extends JpaRepository<InviteAttempt, UU
     long deleteByCreatedAtBefore(Instant cutoff);
 
     Optional<InviteAttempt> findFirstByUserIdAndCreatedAtAfterOrderByCreatedAtAsc(UUID userId, Instant cutoff);
+
+    @Modifying(flushAutomatically = true)
+    long deleteByUserId(UUID userId);
 }

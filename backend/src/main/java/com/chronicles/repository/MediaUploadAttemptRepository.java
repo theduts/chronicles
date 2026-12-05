@@ -30,4 +30,7 @@ public interface MediaUploadAttemptRepository extends JpaRepository<MediaUploadA
     long deleteByCreatedAtBefore(Instant cutoff);
 
     Optional<MediaUploadAttempt> findFirstByUserIdAndCreatedAtAfterOrderByCreatedAtAsc(UUID userId, Instant cutoff);
+
+    @Modifying(flushAutomatically = true)
+    long deleteByUserId(UUID userId);
 }

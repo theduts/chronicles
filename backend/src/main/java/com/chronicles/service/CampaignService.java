@@ -39,6 +39,7 @@ public class CampaignService {
     private final CharacterRepository characterRepository;
     private final CharacterMapper characterMapper;
     private final ReviewTicketService reviewTicketService;
+    private final CharacterBaselineService characterBaselineService;
     private final CampaignInviteService campaignInviteService;
     private final UserRepository userRepository;
     private final AdminAuditLogger adminAuditLogger;
@@ -175,7 +176,7 @@ public class CampaignService {
         }
 
         characterRepository.findAllByCampaignId(id)
-                .forEach(c -> detachCharacterFromCampaign(c, user));
+                .forEach(c -> detachCharacterFromCampaign(c, user, false));
 
         mediaAssetService.deleteByCampaign(id);
 
@@ -183,14 +184,27 @@ public class CampaignService {
     }
 
     /**
-     * Torna o personagem avulso: desvincula da campanha, descarta qualquer evolução em análise
+     * Torna o personagem avulso: grava o hash aprovado da campanha (quando já admitido e a campanha
+     * não está sendo excluída), desvincula da campanha, descarta qualquer evolução em análise
      * e rejeita os pedidos de análise pendentes. Rotina única usada ao excluir a campanha,
      * ao jogador sair e ao jogador ser removido (FR-INV-09).
      */
     void detachCharacterFromCampaign(Character character, User actor) {
-        if (Boolean.TRUE.equals(character.getIsPendingReview()) || character.getProposedSheet() != null) {
+        detachCharacterFromCampaign(character, actor, true);
+    }
+
+    void detachCharacterFromCampaign(Character character, User actor, boolean recordBaseline) {
+        if (recordBaseline
+                && character.getCampaignId() != null
+                && !Boolean.TRUE.equals(character.getIsCampaignEntryPending())) {
+            characterBaselineService.recordApprovedBaseline(character, character.getCampaignId());
+        }
+        if (Boolean.TRUE.equals(character.getIsPendingReview())
+                || character.getProposedSheet() != null
+                || Boolean.TRUE.equals(character.getIsCampaignEntryPending())) {
             character.setProposedSheet(null);
             character.setIsPendingReview(false);
+            character.setIsCampaignEntryPending(false);
         }
         reviewTicketService.resolvePending(character.getId(), ReviewTicketStatus.REJECTED, actor, DETACH_TICKET_FEEDBACK);
         character.setCampaignId(null);
@@ -383,10 +397,14 @@ public class CampaignService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Não há alterações pendentes de revisão para este personagem");
         }
 
-        // Snapshot current level sheet for rollback capability
-        character.setSheetLastLevel(character.getSheet());
+        boolean wasEntry = Boolean.TRUE.equals(character.getIsCampaignEntryPending());
 
-        // Apply proposed evolution
+        // Snapshot current level sheet for rollback capability (only on edits of already-admitted sheets)
+        if (!wasEntry) {
+            character.setSheetLastLevel(character.getSheet());
+        }
+
+        // Apply proposed evolution / entering sheet
         CharacterSheet proposed = character.getProposedSheet();
         if (proposed != null) {
             if (proposed.getName() != null && !proposed.getName().isBlank()) {
@@ -401,9 +419,11 @@ public class CampaignService {
             character.setProposedSheet(null);
         }
         character.setIsPendingReview(false);
+        character.setIsCampaignEntryPending(false);
         reviewTicketService.resolvePending(characterId, ReviewTicketStatus.APPROVED, user, dmFeedback);
 
         Character saved = characterRepository.save(character);
+        characterBaselineService.recordApprovedBaseline(saved, campaignId);
         notificationService.notify(NotificationType.REVIEW_APPROVED, character.getUser().getId(), user.getId(), campaignId, characterId);
         return characterMapper.toResponse(saved);
     }
@@ -432,9 +452,15 @@ public class CampaignService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Não há alterações pendentes de revisão para este personagem");
         }
 
-        // Discard proposed evolution
+        boolean wasEntry = Boolean.TRUE.equals(character.getIsCampaignEntryPending());
+
+        // Discard proposed evolution; if this was a campaign entry request, return sheet to unlinked state
         character.setProposedSheet(null);
         character.setIsPendingReview(false);
+        character.setIsCampaignEntryPending(false);
+        if (wasEntry) {
+            character.setCampaignId(null);
+        }
         reviewTicketService.resolvePending(characterId, ReviewTicketStatus.REJECTED, user, dmFeedback);
 
         Character saved = characterRepository.save(character);

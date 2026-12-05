@@ -30,6 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -208,15 +209,21 @@ class CharacterMembershipGuardTest {
     }
 
     @Test
-    @DisplayName("Fluxo legítimo: dono vincula por PUT e o Mestre da campanha evolui o personagem (200, nível 2)")
-    void levelUp_afterOwnerLinksViaPut_dmLevelsUp() throws Exception {
+    @DisplayName("Fluxo legítimo: dono vincula por PATCH /campaign, Mestre aprova entrada e evolui o personagem (200, nível 2)")
+    void levelUp_afterOwnerLinksAndDmApproves_dmLevelsUp() throws Exception {
         Character character = saveCharacterOf(member);
 
-        mockMvc.perform(put("/api/characters/" + character.getId())
+        mockMvc.perform(patch("/api/characters/" + character.getId() + "/campaign")
                         .header(HttpHeaders.AUTHORIZATION, token(member))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(body(character.getName(), campaign.getId())))
-                .andExpect(status().isOk());
+                        .content("{\"campaignId\":\"" + campaign.getId() + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isCampaignEntryPending").value(true));
+
+        mockMvc.perform(post("/api/campaigns/" + campaign.getId() + "/approve-character/" + character.getId())
+                        .header(HttpHeaders.AUTHORIZATION, token(dm)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.isCampaignEntryPending").value(false));
 
         mockMvc.perform(post("/api/characters/" + character.getId() + "/level-up")
                         .header(HttpHeaders.AUTHORIZATION, token(dm)))
@@ -417,8 +424,8 @@ class CharacterMembershipGuardTest {
     }
 
     @Test
-    @DisplayName("PUT /api/characters/{id}: remover a campanha com análise pendente responde 409 e mantém vínculo e pendência (WR-07)")
-    void update_unlinkWhilePendingReview_conflict() throws Exception {
+    @DisplayName("PUT /api/characters/{id}: jogador não-DM não pode editar diretamente ficha já vinculada (403); desvínculo livre via PATCH /campaign")
+    void update_linkedCharacterByPlayer_forbiddenAndUnlinkViaPatchSucceeds() throws Exception {
         Character character = saveLinkedCharacterOf(member, campaign.getId());
         character.setIsPendingReview(true);
         character.setProposedSheet(CharacterSheet.builder().build());
@@ -428,11 +435,20 @@ class CharacterMembershipGuardTest {
                         .header(HttpHeaders.AUTHORIZATION, token(member))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(character.getName(), null)))
-                .andExpect(status().isConflict());
+                .andExpect(status().isForbidden());
 
         Character reloaded = characterRepository.findById(character.getId()).orElseThrow();
         assertThat(reloaded.getCampaignId()).isEqualTo(campaign.getId());
         assertThat(reloaded.getIsPendingReview()).isTrue();
+
+        // Desvincular via PATCH /campaign é sempre livre e limpa a revisão pendente
+        mockMvc.perform(patch("/api/characters/" + character.getId() + "/campaign")
+                        .header(HttpHeaders.AUTHORIZATION, token(member))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"campaignId\":null}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.campaignId").doesNotExist())
+                .andExpect(jsonPath("$.isPendingDMReview").value(false));
     }
 
     @Test

@@ -222,9 +222,18 @@ export default function CharactersListView({
               {char.isPendingDMReview && (
                 <div 
                   className="absolute top-4 right-4 bg-surface-container/90 border border-amber-500 text-amber-500 rounded-full w-8 h-8 flex items-center justify-center z-10 shadow-lg animate-pulse"
-                  title="Alterações em análise pelo mestre"
+                  title={char.isCampaignEntryPending ? 'Entrada na campanha aguardando aprovação do Mestre' : 'Alterações em análise pelo mestre'}
                 >
-                  <span className="material-symbols-outlined text-base">warning</span>
+                  <span className="material-symbols-outlined text-base">
+                    {char.isCampaignEntryPending ? 'how_to_reg' : 'warning'}
+                  </span>
+                </div>
+              )}
+              {char.isCampaignEntryPending && (
+                <div className="absolute top-4 left-4 z-10">
+                  <span className="bg-surface-container/90 border border-amber-500/70 text-amber-400 text-micro font-sans font-bold uppercase tracking-wider px-2 py-0.5 shadow-sm">
+                    Entrada pendente
+                  </span>
                 </div>
               )}
             </div>
@@ -293,7 +302,7 @@ export default function CharactersListView({
         title="Deletar Personagem"
         description="Você tem certeza que deseja deletar esse personagem?"
         itemPreview={
-          <span className="font-mono text-sm text-primary-container font-bold">
+          <span className="font-mono text-sm text-error font-bold">
             {characterToDelete?.name}
           </span>
         }

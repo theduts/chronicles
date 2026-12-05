@@ -92,18 +92,18 @@ class TextLimitsValidationTest {
 
     @AfterEach
     void tearDown() {
-        jdbcTemplate.update("DELETE FROM notes");
-        jdbcTemplate.update("DELETE FROM contracts");
-        jdbcTemplate.update("DELETE FROM campaign_chronicles");
-        jdbcTemplate.update("DELETE FROM campaign_lore");
-        jdbcTemplate.update("DELETE FROM campaign_npcs");
-        jdbcTemplate.update("DELETE FROM bestiary_monsters WHERE is_official = FALSE OR campaign_id IS NOT NULL");
+        jdbcTemplate.update("DELETE FROM notes WHERE user_id = ?", testUser.getId());
+        jdbcTemplate.update("DELETE FROM contracts WHERE campaign_id IN (SELECT id FROM campaigns WHERE dm_id = ?)", testUser.getId());
+        jdbcTemplate.update("DELETE FROM campaign_chronicles WHERE campaign_id IN (SELECT id FROM campaigns WHERE dm_id = ?)", testUser.getId());
+        jdbcTemplate.update("DELETE FROM campaign_lore WHERE campaign_id IN (SELECT id FROM campaigns WHERE dm_id = ?)", testUser.getId());
+        jdbcTemplate.update("DELETE FROM campaign_npcs WHERE campaign_id IN (SELECT id FROM campaigns WHERE dm_id = ?)", testUser.getId());
+        jdbcTemplate.update("DELETE FROM bestiary_monsters WHERE is_official = FALSE AND (campaign_id IS NULL OR campaign_id IN (SELECT id FROM campaigns WHERE dm_id = ?))", testUser.getId());
         jdbcTemplate.update("DELETE FROM spells WHERE is_official = FALSE");
-        jdbcTemplate.update("DELETE FROM character_review_tickets");
-        jdbcTemplate.update("DELETE FROM campaign_players");
-        jdbcTemplate.update("DELETE FROM characters");
-        jdbcTemplate.update("DELETE FROM campaigns");
-        jdbcTemplate.update("DELETE FROM users");
+        jdbcTemplate.update("DELETE FROM character_review_tickets WHERE character_id IN (SELECT id FROM characters WHERE user_id = ?)", testUser.getId());
+        jdbcTemplate.update("DELETE FROM campaign_players WHERE user_id = ? OR campaign_id IN (SELECT id FROM campaigns WHERE dm_id = ?)", testUser.getId(), testUser.getId());
+        jdbcTemplate.update("DELETE FROM characters WHERE user_id = ?", testUser.getId());
+        jdbcTemplate.update("DELETE FROM campaigns WHERE dm_id = ?", testUser.getId());
+        jdbcTemplate.update("DELETE FROM users WHERE id = ?", testUser.getId());
     }
 
     private CharacterRequest.CharacterRequestBuilder baseRequestBuilder() {

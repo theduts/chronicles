@@ -1,19 +1,21 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Character, User } from '../types';
+import { Campaign, Character, User } from '../types';
 import { api } from '../services/api';
 import * as errorUtils from './useApiErrorToast';
 import { toast } from 'sonner';
 import { REVIEW_TICKETS_KEY } from './useReviewTickets';
 import { NOTIFICATIONS_KEY } from './useNotifications';
 import { queryClient as globalQueryClient } from '../queryClient';
+import { canEditCharacterDirectly } from '../utils/characterAccess';
 
 export function useCharacterMutations(
   user: User | null,
   token: string | null,
   activeCampaignId: string,
-  userRole: 'player' | 'dm' = 'player'
+  userRole: 'player' | 'dm' = 'player',
+  campaigns: Campaign[] = []
 ) {
   const queryClient = useQueryClient();
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -43,6 +45,7 @@ export function useCharacterMutations(
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
     },
     onError: (err: unknown) => {
       const fieldMap = errorUtils.extractFieldErrors(err);
@@ -68,6 +71,7 @@ export function useCharacterMutations(
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
     },
     onError: (err: unknown) => {
       const fieldMap = errorUtils.extractFieldErrors(err);
@@ -118,6 +122,7 @@ export function useCharacterMutations(
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['characters'] });
       queryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+      queryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
     },
   });
 
@@ -194,13 +199,22 @@ export function useCharacterMutations(
     },
   });
 
+  const isDirectSaveAllowed = (char: Character): boolean => {
+    const allKnownCampaigns: Campaign[] = [
+      ...campaigns,
+      ...(queryClient.getQueryData<Campaign[]>(['campaigns-for-character']) ?? []),
+      ...(queryClient.getQueryData<Campaign[]>(['campaigns', 'dm']) ?? []),
+    ];
+    return canEditCharacterDirectly(char.campaignId, user, allKnownCampaigns);
+  };
+
   const handleSaveCharacter = (updatedChar: Character, onSaved?: () => void) => {
     clearFieldErrors();
     const isExisting = characters.some((c) => c.id === updatedChar.id);
-    const isDM = userRole === 'dm' || user?.role === 'ROLE_ADMIN';
+    const directSave = isDirectSaveAllowed(updatedChar);
 
     if (isExisting && updatedChar.id) {
-      if (isDM) {
+      if (directSave) {
         updateCharacterMutation.mutate({ id: updatedChar.id, char: updatedChar });
       } else {
         submitReviewMutation.mutate({ id: updatedChar.id, char: updatedChar });
@@ -216,11 +230,20 @@ export function useCharacterMutations(
         const copy = [...prev];
         copy[idx] = {
           ...updatedChar,
-          isPendingDMReview: isDM ? false : true,
+          isPendingDMReview: directSave ? false : true,
+          isCampaignEntryPending: directSave ? false : updatedChar.isCampaignEntryPending,
         };
         return copy;
       }
-      return [updatedChar, ...prev];
+      const isPendingEntry = !directSave && Boolean(updatedChar.campaignId);
+      return [
+        {
+          ...updatedChar,
+          isPendingDMReview: isPendingEntry,
+          isCampaignEntryPending: isPendingEntry,
+        },
+        ...prev,
+      ];
     });
 
     onSaved?.();
@@ -310,13 +333,38 @@ export async function removeCharacterPortrait(id: string): Promise<void> {
   globalQueryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
 }
 
-export async function updateCharacterCampaign(id: string, campaignId: string | null, fullChar: Character): Promise<Character> {
-  const { portraitKey: _pk, portraitUrl: _pu, ...rest } = fullChar as any;
-  const payload = {
-    ...rest,
+export async function updateCharacterCampaign(id: string, campaignId: string | null): Promise<Character> {
+  const response = await api.patch<Character>(`/characters/${id}/campaign`, {
     campaignId: campaignId || null,
+  });
+  globalQueryClient.invalidateQueries({ queryKey: ['characters'] });
+  globalQueryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
+  globalQueryClient.invalidateQueries({ queryKey: REVIEW_TICKETS_KEY });
+  globalQueryClient.invalidateQueries({ queryKey: NOTIFICATIONS_KEY });
+  return response.data;
+}
+
+export interface CharacterLiveStatsPayload {
+  vidaDanoSofrido?: number;
+  sanidadeGasto?: number;
+  heroismoGasto?: number;
+  magiaGasto?: number;
+  treasureOuro?: number;
+  treasurePrata?: number;
+  treasureBronze?: number;
+  descricaoEfeitos?: string;
+  backpackItems?: any[];
+  armorEquipToggle?: {
+    armorId: string;
+    equipped: boolean;
   };
-  const response = await api.put<Character>(`/characters/${id}`, payload);
+}
+
+export async function updateCharacterLiveStats(
+  id: string,
+  payload: CharacterLiveStatsPayload
+): Promise<Character> {
+  const response = await api.patch<Character>(`/characters/${id}/live-stats`, payload);
   globalQueryClient.invalidateQueries({ queryKey: ['characters'] });
   globalQueryClient.invalidateQueries({ queryKey: ['campaign-characters'] });
   return response.data;

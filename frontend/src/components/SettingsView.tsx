@@ -1,14 +1,15 @@
 import React, { useState } from 'react';
-import { toast } from 'sonner';
 import { Character, Note } from '../types';
 import { AnimatePresence } from 'motion/react';
 import ModalOverlay from './common/ModalOverlay';
-import { User, Mail, Lock, Sun, Moon, X, Check, Shield, AlertTriangle, HelpCircle } from 'lucide-react';
+import { User, Mail, Lock, Sun, Moon, X, LogOut, Trash2 } from 'lucide-react';
 import Toggle from './Toggle';
 import { useMyReviewTickets } from '../hooks/useReviewTickets';
 import { ReviewTicketStatusBadge, formatTicketDate } from './ReviewTicketDiff';
 import ReviewTicketModal from './ReviewTicketModal';
 import NotificationsBox from './NotificationsBox';
+import DeleteAccountModal from './DeleteAccountModal';
+import AccountSecurityModals, { AccountSecurityModalKind } from './AccountSecurityModals';
 
 interface SettingsViewProps {
   isOpen: boolean;
@@ -16,11 +17,11 @@ interface SettingsViewProps {
   characters: Character[];
   notes: Note[];
   user: { name: string; email: string; role?: 'player' | 'dm' };
-  onUpdateUser: (user: { name: string; email: string; role?: 'player' | 'dm' }) => void;
   isDarkMode: boolean;
   setIsDarkMode: (val: boolean) => void;
   onReviewRequest?: (campaignId: string) => void;
   reviewingCampaignId?: string | null;
+  onAccountDeleted?: () => void;
 }
 
 export default function SettingsView({
@@ -29,75 +30,31 @@ export default function SettingsView({
   characters,
   notes,
   user,
-  onUpdateUser,
   isDarkMode,
   setIsDarkMode,
   onReviewRequest,
   reviewingCampaignId,
+  onAccountDeleted,
 }: SettingsViewProps) {
   // Read theme and settings directly from localStorage or default
 
-  const [gamemasterName, setGamemasterName] = useState(() => {
-    return localStorage.getItem('daemon_gm_name') || 'Murilo Dutra';
-  });
-
-  const [activeSystem, setActiveSystem] = useState(() => {
+  const [activeSystem] = useState(() => {
     return localStorage.getItem('daemon_active_system') || 'Daemon RPG Standard';
   });
 
-  // Secondary modal for editing user info
-  const [isEditUserOpen, setIsEditUserOpen] = useState(false);
-  const [tempName, setTempName] = useState(user.name);
-  const [tempEmail, setTempEmail] = useState(user.email);
-  const [tempPassword, setTempPassword] = useState('••••••••');
-  
-  // Confirmation state
-  const [isConfirmingChange, setIsConfirmingChange] = useState(false);
+  const [activeSecurityModal, setActiveSecurityModal] = useState<AccountSecurityModalKind>(null);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
 
   // Histórico real de pedidos de análise (tickets persistidos)
   const { data: reviewTickets = [], isLoading: isLoadingTickets } = useMyReviewTickets(isOpen);
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const selectedTicket = reviewTickets.find((t) => t.id === selectedTicketId) ?? null;
 
-
-
   if (!isOpen) return null;
-
-  // Handle auto-saving GM Name
-  const handleGMNameChange = (val: string) => {
-    setGamemasterName(val);
-    localStorage.setItem('daemon_gm_name', val);
-  };
-
-  // Handle auto-saving System
-  const handleSystemChange = (val: string) => {
-    setActiveSystem(val);
-    localStorage.setItem('daemon_active_system', val);
-  };
 
   // Handle toggling visual theme
   const handleToggleTheme = () => {
     setIsDarkMode(!isDarkMode);
-  };
-
-  // Triggered when user attempts to save changes in the secondary modal
-  const handleSaveUserClick = (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsConfirmingChange(true);
-  };
-
-  // Final confirmation to apply changes
-  const handleConfirmUserChange = () => {
-    onUpdateUser({
-      name: tempName,
-      email: tempEmail,
-      role: user.role,
-    });
-    setIsConfirmingChange(false);
-    setIsEditUserOpen(false);
-    
-    // Show visual confirmation toast
-    toast.success('Alterações de credenciais aplicadas e confirmadas!');
   };
 
   return (
@@ -170,34 +127,58 @@ export default function SettingsView({
               <section className="space-y-4 bg-surface-container-low border border-outline-variant/40 p-5 rounded-none">
                 <h4 className="font-serif text-base text-primary tracking-widest uppercase flex items-center gap-2">
                   <User className="w-4.5 h-4.5 text-primary" />
-                  Dados de Identidade de Jogador
+                  Dados de Identidade e Segurança
                 </h4>
                 <div className="space-y-2 text-xs">
-                  <div className="flex justify-between py-1 border-b border-outline-variant/20">
-                    <span className="text-outline">Jogador:</span>
-                    <span className="text-on-surface font-medium">{user.name}</span>
+                  <div className="flex items-center justify-between gap-2 py-1.5 border-b border-outline-variant/20">
+                    <span className="text-outline shrink-0">Jogador:</span>
+                    <span className="text-on-surface font-medium truncate">{user.name}</span>
                   </div>
-                  <div className="flex justify-between py-1 border-b border-outline-variant/20">
-                    <span className="text-outline">Identidade (Email):</span>
+                  <div className="flex items-center justify-between gap-2 py-1.5 border-b border-outline-variant/20">
+                    <span className="text-outline shrink-0">Identidade (Email):</span>
                     <span className="text-on-surface font-medium truncate max-w-[180px] sm:max-w-xs">{user.email}</span>
                   </div>
-                  <div className="flex justify-between py-1">
-                    <span className="text-outline">Chave de Entrada:</span>
+                  <div className="flex items-center justify-between gap-2 py-1.5">
+                    <span className="text-outline shrink-0">Chave de Entrada:</span>
                     <span className="text-on-surface font-mono">••••••••</span>
                   </div>
                 </div>
 
-                <div className="pt-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2">
                   <button
-                    onClick={() => {
-                      setTempName(user.name);
-                      setTempEmail(user.email);
-                      setTempPassword('••••••••');
-                      setIsEditUserOpen(true);
-                    }}
-                    className="w-full bg-surface-container hover:bg-primary-container border border-primary/40 hover:border-primary text-primary hover:text-on-surface font-sans text-xs font-bold py-2.5 tracking-widest uppercase transition-all duration-150 cursor-pointer"
+                    type="button"
+                    onClick={() => setActiveSecurityModal('username')}
+                    className="inline-flex items-center justify-center gap-1.5 bg-surface-container hover:bg-primary-container border border-primary/40 hover:border-primary text-primary hover:text-on-surface font-sans text-micro font-bold py-2.5 px-3 tracking-wider uppercase transition-all duration-150 cursor-pointer"
                   >
-                    Alterar Dados de Identidade
+                    <User className="w-3.5 h-3.5 shrink-0" />
+                    <span>Nome</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSecurityModal('email')}
+                    className="inline-flex items-center justify-center gap-1.5 bg-surface-container hover:bg-primary-container border border-primary/40 hover:border-primary text-primary hover:text-on-surface font-sans text-micro font-bold py-2.5 px-3 tracking-wider uppercase transition-all duration-150 cursor-pointer"
+                  >
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                    <span>E-mail</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSecurityModal('password')}
+                    className="inline-flex items-center justify-center gap-1.5 bg-surface-container hover:bg-primary-container border border-primary/40 hover:border-primary text-primary hover:text-on-surface font-sans text-micro font-bold py-2.5 px-3 tracking-wider uppercase transition-all duration-150 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                    <span>Senha</span>
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-outline-variant/20">
+                  <button
+                    type="button"
+                    onClick={() => setActiveSecurityModal('revoke')}
+                    className="w-full inline-flex items-center justify-center gap-2 bg-surface-container hover:bg-surface-container-high border border-outline-variant text-on-surface font-sans text-xs font-bold py-2.5 tracking-wider uppercase transition-all duration-150 cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Sair de todos os dispositivos</span>
                   </button>
                 </div>
               </section>
@@ -206,7 +187,7 @@ export default function SettingsView({
 
             {/* Right Column (5 cols): Dynamic Statistics Resume */}
             <div className="lg:col-span-5 space-y-6">
-              <div className="bg-surface-container-low border border-outline-variant/40 p-5 rounded-none space-y-5 h-full">
+              <div className="bg-surface-container-low border border-outline-variant/40 p-5 rounded-none space-y-5">
                 <span className="font-sans text-micro text-primary tracking-widest font-bold uppercase block border-b border-outline-variant/30 pb-2">
                   Selo de Status e Atividade
                 </span>
@@ -272,6 +253,24 @@ export default function SettingsView({
                 </div>
 
               </div>
+
+              {/* Zona de Perigo: Remover Conta */}
+              <section className="bg-surface-container-low border border-error/40 p-5 rounded-none space-y-3">
+                <span className="font-sans text-micro text-error tracking-widest font-bold uppercase block border-b border-error/25 pb-2">
+                  Zona de Perigo
+                </span>
+                <p className="font-sans text-caption text-on-surface-variant leading-relaxed">
+                  A exclusão da conta é definitiva e remove permanentemente seus personagens, campanhas sob sua mestria e anotações.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setIsDeleteAccountOpen(true)}
+                  className="w-full inline-flex items-center justify-center gap-2 bg-error/10 hover:bg-error border border-error/50 text-error hover:text-on-error font-sans text-xs font-bold py-2.5 tracking-wider uppercase transition-all duration-150 cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  <span>Remover Conta</span>
+                </button>
+              </section>
             </div>
 
           </div>
@@ -280,135 +279,32 @@ export default function SettingsView({
 
       </div>
 
-      {/* ================= SECONDARY MODAL: ALTERAR DADOS DO USUÁRIO ================= */}
-    <AnimatePresence>
-      {isEditUserOpen && (
-        <ModalOverlay className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[600] flex items-center justify-center p-4">
-          <div className="bg-surface-container border border-outline-variant max-w-md w-full p-6 shadow-2xl relative">
-            
-            {/* Secondary Header */}
-            <h3 className="font-serif text-xl text-primary font-bold uppercase tracking-wider mb-2">
-              Alterar Credenciais
-            </h3>
-            <p className="font-sans text-xs text-on-surface-variant mb-6 pb-2 border-b border-outline-variant/20">
-              Altere os selos fundamentais do seu usuário do clã Daemon.
-            </p>
-
-            {/* Input Form */}
-            <form onSubmit={handleSaveUserClick} className="space-y-4">
-              
-              <div className="flex flex-col gap-1.5">
-                <label className="font-sans text-micro font-bold text-outline uppercase tracking-wider">
-                  Nome do Jogador
-                </label>
-                <div className="relative border-b border-outline-variant focus-within:border-primary transition-colors py-1 flex items-center gap-2">
-                  <User className="w-4 h-4 text-outline-variant shrink-0" />
-                  <input
-                    type="text"
-                    required
-                    value={tempName}
-                    onChange={(e) => setTempName(e.target.value)}
-                    className="w-full bg-transparent border-none text-on-surface text-sm p-0 focus:ring-0 outline-none"
-                    placeholder="Nome"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="font-sans text-micro font-bold text-outline uppercase tracking-wider">
-                  Endereço de Email
-                </label>
-                <div className="relative border-b border-outline-variant focus-within:border-primary transition-colors py-1 flex items-center gap-2">
-                  <Mail className="w-4 h-4 text-outline-variant shrink-0" />
-                  <input
-                    type="email"
-                    required
-                    value={tempEmail}
-                    onChange={(e) => setTempEmail(e.target.value)}
-                    className="w-full bg-transparent border-none text-on-surface text-sm p-0 focus:ring-0 outline-none"
-                    placeholder="email@exemplo.com"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label className="font-sans text-micro font-bold text-outline uppercase tracking-wider">
-                  Palavra-Chave (Nova Senha)
-                </label>
-                <div className="relative border-b border-outline-variant focus-within:border-primary transition-colors py-1 flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-outline-variant shrink-0" />
-                  <input
-                    type="text"
-                    required
-                    value={tempPassword}
-                    onChange={(e) => setTempPassword(e.target.value)}
-                    className="w-full bg-transparent border-none text-on-surface text-sm p-0 focus:ring-0 outline-none"
-                    placeholder="Digite a nova senha"
-                  />
-                </div>
-              </div>
-
-              {/* Action Buttons */}
-              <div className="flex gap-3 justify-end pt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsEditUserOpen(false)}
-                  className="px-4 py-2 border border-outline text-on-surface text-micro uppercase font-sans font-bold hover:bg-surface-container-high cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-primary text-on-primary text-micro uppercase font-sans font-bold hover:bg-primary-container hover:text-on-primary-container transition-colors cursor-pointer"
-                >
-                  Confirmar Alterações
-                </button>
-              </div>
-
-            </form>
-          </div>
-        </ModalOverlay>
-      )}
-      </AnimatePresence>
-
-      {/* ================= TERTIARY DIALOG: PEDIDO DE CONFIRMAÇÃO ================= */}
-    <AnimatePresence>
-      {isConfirmingChange && (
-        <ModalOverlay className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[650] flex items-center justify-center p-4">
-          <div className="bg-surface-container border border-primary/50 max-w-sm w-full p-6 shadow-2xl relative text-center space-y-4">
-            <div className="w-12 h-12 bg-primary-container border border-primary text-primary mx-auto flex items-center justify-center rounded-full">
-              <AlertTriangle className="w-6 h-6 animate-pulse" />
-            </div>
-            
-            <h4 className="font-serif text-lg text-on-surface font-bold uppercase tracking-wider">
-              Selo de Confirmação
-            </h4>
-            
-            <p className="font-sans text-xs text-on-surface-variant leading-relaxed">
-              Você tem absoluta certeza de que deseja atualizar suas credenciais de jogador? 
-              Seus dados de login serão imediatamente modificados sob o livro de registro.
-            </p>
-
-            <div className="flex gap-3 justify-center pt-2">
-              <button
-                onClick={() => setIsConfirmingChange(false)}
-                className="px-4 py-2 border border-outline text-primary-container/80 text-micro uppercase font-sans font-bold hover:bg-surface-container-high cursor-pointer"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={handleConfirmUserChange}
-                className="px-5 py-2 bg-primary text-on-primary text-micro uppercase font-sans font-bold hover:bg-primary-container hover:text-on-primary-container transition-colors cursor-pointer"
-              >
-                Sim, Selar Dados
-              </button>
-            </div>
-          </div>
-        </ModalOverlay>
-      )}
+      <AnimatePresence>
+        {activeSecurityModal && (
+          <AccountSecurityModals
+            activeModal={activeSecurityModal}
+            onClose={() => setActiveSecurityModal(null)}
+            currentUsername={user.name}
+            currentEmail={user.email}
+          />
+        )}
       </AnimatePresence>
 
       <ReviewTicketModal ticket={selectedTicket} onClose={() => setSelectedTicketId(null)} />
+
+      <AnimatePresence>
+        {isDeleteAccountOpen && (
+          <DeleteAccountModal
+            isOpen={isDeleteAccountOpen}
+            onClose={() => setIsDeleteAccountOpen(false)}
+            userEmail={user.email}
+            onDeleted={() => {
+              setIsDeleteAccountOpen(false);
+              onAccountDeleted?.();
+            }}
+          />
+        )}
+      </AnimatePresence>
 
     </ModalOverlay>
   );

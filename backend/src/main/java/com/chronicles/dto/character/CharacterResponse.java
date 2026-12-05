@@ -45,6 +45,9 @@ public class CharacterResponse {
     @JsonProperty("isPendingDMReview")
     private Boolean isPendingDMReview;
 
+    @JsonProperty("isCampaignEntryPending")
+    private Boolean isCampaignEntryPending;
+
     private CharacterSheet pendingChanges;
 
     private Boolean isMagic;

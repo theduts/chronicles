@@ -109,6 +109,7 @@ export interface Character {
   items?: (string | any)[];
   background?: string;
   isPendingDMReview?: boolean;
+  isCampaignEntryPending?: boolean;
   pendingChanges?: any;
   isMagic?: boolean;
   has_pending_magic_enchant?: boolean;
@@ -244,6 +245,7 @@ export interface Campaign {
   id: string;
   name: string;
   dmName: string;
+  dmId?: string;
   players: PlayerSummary[];
   subtitulo?: string;
   universo?: 'Medieval' | 'Cyberpunk' | 'Cthullu' | 'Outro';
@@ -267,6 +269,8 @@ export interface User {
 export type ActiveScreen = 'login' | 'signup' | 'dashboard' | 'characters' | 'character_editor' | 'notes' | 'settings' | 'chronicles' | 'npcs' | 'bestiary' | 'campaigns' | 'campaign_history';
 
 export type ReviewTicketStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type ReviewTicketType = 'ENTRY' | 'EDIT';
+export type EntryIntegrityStatus = 'FIRST_ENTRY' | 'UNCHANGED_REENTRY' | 'MODIFIED_REENTRY';
 
 /** Delta de um campo: `{ last, new }`; objetos aninhados contêm outros deltas. */
 export type ReviewTicketChanges = { [key: string]: ReviewTicketChanges | { last: unknown; new: unknown } };
@@ -282,6 +286,8 @@ export interface CharacterReviewTicket {
   reviewerId?: string | null;
   reviewerName?: string | null;
   status: ReviewTicketStatus;
+  ticketType?: ReviewTicketType;
+  entryIntegrity?: EntryIntegrityStatus | null;
   changes: ReviewTicketChanges;
   dmFeedback?: string | null;
   createdAt: string;

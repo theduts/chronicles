@@ -102,10 +102,10 @@ class StoredImageRefConcurrencyTest {
 
     @AfterEach
     void tearDown() {
-        jdbcTemplate.update("DELETE FROM character_review_tickets");
-        jdbcTemplate.update("DELETE FROM characters");
-        jdbcTemplate.update("DELETE FROM media_assets");
-        jdbcTemplate.update("DELETE FROM users");
+        jdbcTemplate.update("DELETE FROM character_review_tickets WHERE character_id IN (?, ?)", charA.getId(), charB.getId());
+        jdbcTemplate.update("DELETE FROM characters WHERE user_id = ?", owner.getId());
+        jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id = ?", owner.getId());
+        jdbcTemplate.update("DELETE FROM users WHERE id = ?", owner.getId());
     }
 
     @Test

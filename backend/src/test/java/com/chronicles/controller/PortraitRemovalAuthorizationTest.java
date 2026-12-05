@@ -168,12 +168,18 @@ class PortraitRemovalAuthorizationTest {
 
     @AfterEach
     void tearDown() {
-        jdbcTemplate.update("DELETE FROM characters");
-        jdbcTemplate.update("DELETE FROM media_assets");
-        jdbcTemplate.update("DELETE FROM media_upload_attempts");
-        jdbcTemplate.update("DELETE FROM campaign_players");
-        jdbcTemplate.update("DELETE FROM campaigns");
-        jdbcTemplate.update("DELETE FROM users");
+        jdbcTemplate.update("DELETE FROM characters WHERE user_id IN (?, ?, ?, ?, ?)",
+                owner.getId(), dm.getId(), otherDm.getId(), stranger.getId(), admin.getId());
+        jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id IN (?, ?, ?, ?, ?)",
+                owner.getId(), dm.getId(), otherDm.getId(), stranger.getId(), admin.getId());
+        jdbcTemplate.update("DELETE FROM media_upload_attempts WHERE user_id IN (?, ?, ?, ?, ?)",
+                owner.getId(), dm.getId(), otherDm.getId(), stranger.getId(), admin.getId());
+        jdbcTemplate.update("DELETE FROM campaign_players WHERE campaign_id IN (?, ?)",
+                campaign.getId(), otherCampaign.getId());
+        jdbcTemplate.update("DELETE FROM campaigns WHERE id IN (?, ?)",
+                campaign.getId(), otherCampaign.getId());
+        jdbcTemplate.update("DELETE FROM users WHERE id IN (?, ?, ?, ?, ?)",
+                owner.getId(), dm.getId(), otherDm.getId(), stranger.getId(), admin.getId());
     }
 
     private String insertConfirmedPersonalAsset(UUID ownerId, long sizeBytes) {

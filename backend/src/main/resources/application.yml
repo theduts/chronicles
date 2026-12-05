@@ -1,6 +1,17 @@
 server:
   port: 8080
-  forward-headers-strategy: framework
+  # IP real do cliente (base dos rate limits por IP). "native" usa o RemoteIpValve do Tomcat, que só aceita o
+  # X-Forwarded-For quando a conexão vem de um proxy confiável (por padrão: redes privadas, loopback, link-local,
+  # CGNAT 100.64/10 e IPv6 privado) e lê o cabeçalho da direita para a esquerda. Exposto direto na internet, o
+  # cabeçalho é ignorado; atrás de proxy privado, o IP real é usado; valores forjados pelo cliente são descartados.
+  # NÃO usar "framework": ele confia no primeiro valor do cabeçalho, que o cliente escreve (decisions/info_alteration.md §5.4).
+  # Proxy com IP público (ex.: Cloudflare na frente): definir SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES com a regex dos IPs dele.
+  forward-headers-strategy: native
+  servlet:
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
 
 spring:
   application:
@@ -23,6 +34,7 @@ spring:
 
   flyway:
     enabled: true
+    encoding: UTF-8
     baseline-on-migrate: true
     placeholder-replacement: false
     locations: classpath:db/migration
@@ -56,6 +68,16 @@ media:
     orphan-objects-enabled: ${MEDIA_CLEANUP_ORPHAN_OBJECTS_ENABLED:false}
 
 
+
+# Actuator configuration (expose health only, without details)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
 
 # SpringDoc OpenAPI configuration
 springdoc:

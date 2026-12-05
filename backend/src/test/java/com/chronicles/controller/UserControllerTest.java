@@ -39,7 +39,7 @@ class UserControllerTest {
         RegisterRequest request = new RegisterRequest(
                 "user_" + unique,
                 "user_" + unique + "@chronicles.com",
-                "secret123"
+                "chronicles-pass-2026"
         );
 
         MvcResult result = mockMvc.perform(post("/api/auth/register")

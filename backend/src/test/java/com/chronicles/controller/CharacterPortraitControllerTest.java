@@ -155,13 +155,18 @@ class CharacterPortraitControllerTest {
 
     @AfterEach
     void tearDown() {
-        jdbcTemplate.update("DELETE FROM character_review_tickets");
-        jdbcTemplate.update("DELETE FROM characters");
-        jdbcTemplate.update("DELETE FROM campaign_players");
-        jdbcTemplate.update("DELETE FROM campaigns");
-        jdbcTemplate.update("DELETE FROM media_assets");
-        jdbcTemplate.update("DELETE FROM media_upload_attempts");
-        jdbcTemplate.update("DELETE FROM users");
+        jdbcTemplate.update("DELETE FROM character_review_tickets WHERE character_id IN (SELECT id FROM characters WHERE user_id IN (?, ?, ?, ?))",
+                owner.getId(), otherUser.getId(), dmUser.getId(), adminUser.getId());
+        jdbcTemplate.update("DELETE FROM characters WHERE user_id IN (?, ?, ?, ?)",
+                owner.getId(), otherUser.getId(), dmUser.getId(), adminUser.getId());
+        jdbcTemplate.update("DELETE FROM campaign_players WHERE campaign_id = ?", campaign.getId());
+        jdbcTemplate.update("DELETE FROM campaigns WHERE id = ?", campaign.getId());
+        jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id IN (?, ?, ?, ?)",
+                owner.getId(), otherUser.getId(), dmUser.getId(), adminUser.getId());
+        jdbcTemplate.update("DELETE FROM media_upload_attempts WHERE user_id IN (?, ?, ?, ?)",
+                owner.getId(), otherUser.getId(), dmUser.getId(), adminUser.getId());
+        jdbcTemplate.update("DELETE FROM users WHERE id IN (?, ?, ?, ?)",
+                owner.getId(), otherUser.getId(), dmUser.getId(), adminUser.getId());
     }
 
     private byte[] createValidPngBytes() throws Exception {
@@ -257,6 +262,12 @@ class CharacterPortraitControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(new PortraitRequest(key))))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/characters/{id}/campaign", character.getId())
+                        .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"campaignId\":null}"))
                 .andExpect(status().isOk());
 
         CharacterRequest sheetRequest = CharacterRequest.builder()
@@ -355,7 +366,7 @@ class CharacterPortraitControllerTest {
                         .content(objectMapper.writeValueAsString(new PortraitRequest(portraitKey))))
                 .andExpect(status().isOk());
 
-        // PUT /api/characters/{id}
+        // PUT /api/characters/{id} (executado por admin em ficha vinculada)
         CharacterRequest updateReq = CharacterRequest.builder()
                 .name("Herói Atualizado")
                 .campaignId(campaign.getId())
@@ -364,7 +375,7 @@ class CharacterPortraitControllerTest {
                 .portraitUrl("https://evil.example.com/malicious.png")
                 .build();
         mockMvc.perform(put("/api/characters/{id}", character.getId())
-                        .header(HttpHeaders.AUTHORIZATION, ownerToken)
+                        .header(HttpHeaders.AUTHORIZATION, adminToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(updateReq)))
                 .andExpect(status().isOk());

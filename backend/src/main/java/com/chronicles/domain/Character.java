@@ -57,6 +57,10 @@ public class Character {
     @Builder.Default
     private Boolean isPendingReview = false;
 
+    @Column(name = "is_campaign_entry_pending", nullable = false)
+    @Builder.Default
+    private Boolean isCampaignEntryPending = false;
+
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "proposed_sheet", columnDefinition = "jsonb")
     private CharacterSheet proposedSheet;

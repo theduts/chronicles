@@ -1,7 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { useMutation } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { api } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
+import { validateUsername, USERNAME_MAX_LENGTH } from '../utils/usernamePolicy';
+import { PasswordStrengthMeter } from './common/PasswordStrengthMeter';
 
 interface AuthViewProps {
   onLoginSuccess?: (userName: string, email: string, role: 'player' | 'dm') => void;
@@ -30,15 +33,22 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
     },
     onSuccess: (data) => {
       setErrorMessage(null);
-      const userRole = data.role === 'ROLE_ADMIN' ? 'dm' : (data.role === 'ROLE_USER' ? 'player' : data.role);
+      // A store guarda o papel cru do servidor (ROLE_USER/ROLE_ADMIN), igual a /users/me e às trocas de credencial
+      const userRole = data.role === 'ROLE_ADMIN' ? 'dm' : 'player';
       const user = {
         id: data.userId || String(data.id || ''),
         username: data.username,
         name: data.username,
         email: data.email,
-        role: userRole,
+        role: data.role,
       };
       useAppStore.getState().login(data.token, user, data);
+      if (data.usernameRenamed) {
+        toast.info(
+          `Seu nome de usuário foi ajustado para garantir unicidade. Seu usuário atual é "${data.username}".`,
+          { duration: 8000 }
+        );
+      }
       if (onLoginSuccess) {
         onLoginSuccess(user.username, user.email, userRole as 'player' | 'dm');
       }
@@ -71,7 +81,7 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
         username: data.username,
         name: data.username,
         email: data.email,
-        role: userRole,
+        role: data.role,
       };
       useAppStore.getState().login(data.token, user);
       if (onLoginSuccess) {
@@ -79,7 +89,13 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
       }
     },
     onError: (error: any) => {
+      const fieldErrors = error.response?.data?.errors;
+      const firstFieldError =
+        fieldErrors && typeof fieldErrors === 'object'
+          ? (Object.values(fieldErrors)[0] as string | undefined)
+          : undefined;
       const msg =
+        firstFieldError ||
         error.response?.data?.detail ||
         error.response?.data?.message ||
         'Erro ao criar conta. Verifique os dados informados.';
@@ -105,8 +121,13 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
         setErrorMessage('Por favor, preencha todos os campos.');
         return;
       }
-      if (password.length < 6) {
-        setErrorMessage('A senha deve ter no mínimo 6 caracteres.');
+      const usernameError = validateUsername(fullName);
+      if (usernameError) {
+        setErrorMessage(usernameError);
+        return;
+      }
+      if (password.length < 8) {
+        setErrorMessage('A senha deve ter no mínimo 8 caracteres.');
         return;
       }
       if (password !== confirmPassword) {
@@ -158,6 +179,10 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
                   id="email"
                   type="text"
                   required
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoComplete="username"
                   placeholder="Seu usuário ou email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -187,6 +212,7 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
                   id="password"
                   type={showPassword ? 'text' : 'password'}
                   required
+                  autoComplete="current-password"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -226,6 +252,7 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
                   id="fullName"
                   type="text"
                   required
+                  maxLength={USERNAME_MAX_LENGTH}
                   placeholder="Seu nome de usuário"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
@@ -246,6 +273,10 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
                   id="signup-email"
                   type="email"
                   required
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoComplete="email"
                   placeholder="nome@dominio.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -266,6 +297,8 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
                   id="signup-password"
                   type={showPassword ? 'text' : 'password'}
                   required
+                  minLength={8}
+                  autoComplete="new-password"
                   placeholder="Mínimo de 8 caracteres"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -279,6 +312,7 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
                   {showPassword ? 'visibility' : 'lock'}
                 </button>
               </div>
+              <PasswordStrengthMeter password={password} />
             </div>
 
             <div className="flex flex-col gap-2">
@@ -290,6 +324,8 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
                   id="confirm-password"
                   type={showPassword ? 'text' : 'password'}
                   required
+                  minLength={8}
+                  autoComplete="new-password"
                   placeholder="Repita a Senha"
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}

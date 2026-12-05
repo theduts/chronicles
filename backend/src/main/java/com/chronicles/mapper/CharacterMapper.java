@@ -34,6 +34,7 @@ public class CharacterMapper {
                 .portraitUrl(portraitUrl)
                 .portraitKey(portraitKey)
                 .isPendingDMReview(character.getIsPendingReview())
+                .isCampaignEntryPending(Boolean.TRUE.equals(character.getIsCampaignEntryPending()))
                 .pendingChanges(character.getProposedSheet())
                 .campaignId(character.getCampaignId())
                 .userId(character.getUser() != null ? character.getUser().getId() : null)

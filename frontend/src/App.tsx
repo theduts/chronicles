@@ -31,6 +31,7 @@ import { unreadBadgeLabel } from './utils/notifications';
 import { usePendingReviewCount, pendingReviewBadgeLabel } from './hooks/useReviewTickets';
 import { useViewModeMutation } from './hooks/useViewModeMutation';
 import CountBadge from './components/common/CountBadge';
+import { ACCOUNT_DELETION_LOCAL_STORAGE_KEYS } from './utils/accountDeletion';
 
 export async function fetchCampaignsForRole(
   role: 'player' | 'dm',
@@ -109,7 +110,7 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
 }
 
 function MainApp() {
-  const { user, token, logout, setUser: setStoreUser, viewRole, toggleViewRole, lastCampaignDm, lastCampaignPlayer, setLastCampaign, sessionSynced, syncSession, characterUnderEditId, setCharacterUnderEditId } = useAppStore();
+  const { user, token, logout, viewRole, toggleViewRole, lastCampaignDm, lastCampaignPlayer, setLastCampaign, sessionSynced, syncSession, characterUnderEditId, setCharacterUnderEditId } = useAppStore();
   const { activeScreen, setActiveScreen } = useNavigationRouting();
   const userRole: 'player' | 'dm' = viewRole;
 
@@ -256,6 +257,17 @@ function MainApp() {
     }
   }, [serverCampaigns]);
 
+  // Logout ou troca de usuário (inclusive vinda de outra aba): as campanhas do usuário anterior não podem
+  // continuar na tela enquanto as novas carregam. Só reage a mudança real de id (não à montagem); as novas
+  // chegam pelo efeito acima, já que a troca de token descarta o cache (queryClient.ts) e refaz a query.
+  const previousUserIdRef = useRef(user?.id);
+  useEffect(() => {
+    if (previousUserIdRef.current !== user?.id) {
+      previousUserIdRef.current = user?.id;
+      setCampaigns([]);
+    }
+  }, [user?.id]);
+
   // Campanha ativa vem do banco (por modo) via store; trocar de modo troca de campanha.
   const activeCampaignId = (userRole === 'dm' ? lastCampaignDm : lastCampaignPlayer) ?? '';
 
@@ -337,7 +349,7 @@ function MainApp() {
     handleLevelUpCharacter,
     levelUpCharacterMutation,
     handleImportCharacters,
-  } = useCharacterMutations(user, token, activeCampaignId, userRole);
+  } = useCharacterMutations(user, token, activeCampaignId, userRole, campaigns);
 
   const {
     notes,
@@ -470,8 +482,25 @@ function MainApp() {
   };
 
   const handleLogout = () => {
+    setCampaigns([]);
     logout();
     setActiveScreen('login');
+  };
+
+  const handleAccountDeleted = () => {
+    ACCOUNT_DELETION_LOCAL_STORAGE_KEYS.forEach((key) => {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // ignora erro de storage
+      }
+    });
+    setCampaigns([]);
+    queryClient.clear();
+    setIsSettingsOpen(false);
+    logout();
+    setActiveScreen('login');
+    toast.success('Sua conta foi removida permanentemente.');
   };
 
   const handleSaveCharacter = (updatedChar: Character) => {
@@ -878,19 +907,9 @@ function MainApp() {
             email: user?.email || '',
             role: (user?.role === 'dm' || user?.role === 'ROLE_ADMIN' ? 'dm' : 'player') as 'player' | 'dm',
           }}
-          onUpdateUser={(updatedUser) => {
-            if (updatedUser) {
-              setStoreUser({
-                id: user?.id || '1',
-                username: updatedUser.name,
-                name: updatedUser.name,
-                email: updatedUser.email,
-                role: updatedUser.role || 'player',
-              });
-            }
-          }}
           isDarkMode={isDarkMode}
           setIsDarkMode={setIsDarkMode}
+          onAccountDeleted={handleAccountDeleted}
         />
       )}
       </AnimatePresence>

@@ -23,8 +23,13 @@ Fonte da verdade: `backend/src/main/resources/db/migration/`. **Toda alteração
 | V12 | `V12__create_media_assets_and_upload_attempts.sql` | Tabelas `media_assets` (pipeline único e entrega pública de mídia) e `media_upload_attempts` (rate limiting de upload). Ver seção 15. |
 | V13 | `V13__image_keys_cleanup_and_bestiary_portrait_drop.sql` | Limpeza do JSONB (remove portraitUrl), normalização das 5 colunas de imagem para storage_key, confirmação de assets em uso, índices parciais e remoção de `portrait_url` do Bestiário. Ver seção 16. |
 | V14 | `V14__create_notifications.sql` | Nova tabela `notifications` (notificações com recipient, tipo, campanha, ator, ref_id e índices). Ver seção 17. |
+| V15 | `V15__repair_utf8_catalog_encoding.sql` | Reparo idempotente de encoding UTF-8 nos catálogos oficiais (`system_rules` V2 + V10 e `bestiary_monsters` V3) para bancos migrados originalmente com caracteres corrompidos (`??`). Ver seção 18. |
+| V16 | `V16__character_campaign_baselines_and_entry_tickets.sql` | Nova tabela `character_campaign_baselines` (hash SHA-256 canônico por `(character_id, campaign_id)` para detectar reingresso com alterações), `characters.is_campaign_entry_pending`, e `character_review_tickets.ticket_type` / `entry_integrity`. Ver seção 19. |
+| V17 | `V17__account_deletion_constraints_and_rate_limit.sql` | Ajuste de FKs em `character_review_tickets` (`player_id ON DELETE CASCADE`, `reviewer_id ON DELETE SET NULL`) e nova tabela `account_deletion_attempts` (rate limiting progressivo de exclusão de conta). Ver seção 20. |
+| V18 | `V18__user_identity_hardening.sql` | Unicidade case-insensitive de `users.username` (`ux_users_username_lower`, removendo `idx_users_username`), deduplicação determinística prévia e novas colunas `token_version`, `password_changed_at` e `username_renamed_at`. Ver seção 21. |
+| V19 | `V19__credential_change_attempts.sql` | Nova tabela `credential_change_attempts` (rate limiting por usuário e tipo `PASSWORD_CHECK`, `EMAIL_CHANGE`, `USERNAME_CHANGE`). Ver seção 22. |
 
-> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V14** estão consolidados nas seções 14, 15, 16 e 17 e nas notas "Atualizado em Vx" de cada seção.
+> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V19** estão consolidados nas seções 14–22 e nas notas "Atualizado em Vx" de cada seção.
 
 ---
 
@@ -83,7 +88,7 @@ CREATE UNIQUE INDEX idx_users_email_lower ON users (LOWER(email));
 CREATE INDEX idx_users_username ON users (username);
 ```
 
-> **Atualizado em V6 e V8:** colunas adicionadas à `users` (ver DDL na seção 14): `last_view_mode`, `last_campaign_dm_session`, `last_campaign_player_session`.
+> **Atualizado em V6, V8 e V18:** colunas adicionadas à `users`: `last_view_mode`, `last_campaign_dm_session`, `last_campaign_player_session` (V6/V8, seção 14) e `token_version`, `password_changed_at`, `username_renamed_at` + índice único `ux_users_username_lower` substituindo `idx_users_username` (V18, seção 21).
 
 ---
 
@@ -820,6 +825,152 @@ CREATE INDEX idx_notifications_actor ON notifications (actor_user_id);
 CREATE INDEX idx_notifications_created_at ON notifications (created_at);
 CREATE INDEX idx_notifications_read_at ON notifications (read_at) WHERE read;
 ```
+
+---
+
+## 18. Reparo de Encoding UTF-8 dos Catálogos Oficiais (Migration V15)
+
+### Decisões e Justificativas:
+1. **Causa Raiz:**
+   - Bancos inicializados antes do endurecimento explícito de `spring.flyway.encoding: UTF-8`, `server.servlet.encoding` e `POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"` receberam os seeds de `V2` (`system_rules`) e `V3` (`bestiary_monsters`) com caracteres acentuados e `ç` substituídos por `??` (ex.: `Peitoral de A??o`, `??gua-Viva`, `An??o`).
+2. **Estratégia Idempotente:**
+   - **`system_rules`**: re-executa o `INSERT ... ON CONFLICT (system_slug, rule_key) DO UPDATE` dos 9 compêndios de `V2` e reaplica imediatamente o `UPDATE` de `V10` (`Familiares (Requer Poderes Mágicos)`), sem alterar `npc_templates` (`V7`).
+   - **`bestiary_monsters`**: verifica via bloco `DO` se existe algum registro oficial (`is_official = TRUE AND campaign_id IS NULL`) contendo `??`; somente nesse caso remove e reinsere os 295 monstros oficiais de `V3` em UTF-8 limpo (preservando os UUIDs em bancos que já estão íntegros).
+
+---
+
+## 19. Baseline de Integridade por Campanha e Tickets de Entrada (Migration V16)
+
+### Decisões e Justificativas:
+1. **Tabela `character_campaign_baselines`:**
+   - Armazena o hash SHA-256 (`CHAR(64)`) da ficha canônica completa (`name`, `race`, `classKit`, `level`, `xp` + `sheet` normalizada) por vínculo `(character_id, campaign_id)` com `PRIMARY KEY (character_id, campaign_id)`.
+   - Sobrescreve o registro a cada aprovação, evolução pelo Mestre, auto-aprovação do próprio Mestre ou saída/desvínculo de ficha já admitida (sempre sobre o `sheet` aprovado, nunca `proposed_sheet`).
+   - Permite detectar reingresso sem alterações (`UNCHANGED_REENTRY`) vs. reingresso com modificações feitas fora da campanha (`MODIFIED_REENTRY`), mantendo no máximo 1 linha por campanha em que o personagem já foi aprovado.
+   - `ON DELETE CASCADE` em `character_id` e `campaign_id` limpa baselines automaticamente ao excluir personagem ou campanha.
+2. **Estado de Entrada Pendente (`characters.is_campaign_entry_pending`):**
+   - Diferencia um pedido de entrada/retorno em campanha (`is_campaign_entry_pending = TRUE`) de uma edição comum de ficha já admitida (`FALSE`).
+   - Permite ocultar fichas ainda não admitidas de outros jogadores, permitir desvínculo/cancelamento imediato pelo dono e devolver a ficha para `campaign_id = NULL` caso o Mestre recuse a entrada.
+3. **Classificação de Tickets (`character_review_tickets.ticket_type` e `entry_integrity`):**
+   - `ticket_type VARCHAR(16) NOT NULL DEFAULT 'EDIT'` (`'ENTRY'` | `'EDIT'`) diferencia pedidos de entrada na campanha de revisões de evolução/edição.
+   - `entry_integrity VARCHAR(24)` (`'FIRST_ENTRY'` | `'UNCHANGED_REENTRY'` | `'MODIFIED_REENTRY'`, `NULL` para `'EDIT'`) sinaliza ao Mestre se é primeira entrada ou reingresso íntegro/alterado.
+
+### DDL Aprovado:
+```sql
+CREATE TABLE character_campaign_baselines (
+    character_id UUID NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    campaign_id UUID NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    approved_hash CHAR(64) NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (character_id, campaign_id)
+);
+
+CREATE INDEX idx_char_campaign_baselines_campaign ON character_campaign_baselines(campaign_id);
+
+ALTER TABLE characters
+    ADD COLUMN is_campaign_entry_pending BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE character_review_tickets
+    ADD COLUMN ticket_type VARCHAR(16) NOT NULL DEFAULT 'EDIT'
+        CONSTRAINT chk_review_tickets_type CHECK (ticket_type IN ('ENTRY', 'EDIT')),
+    ADD COLUMN entry_integrity VARCHAR(24)
+        CONSTRAINT chk_review_tickets_entry_integrity CHECK (
+            entry_integrity IS NULL OR entry_integrity IN ('FIRST_ENTRY', 'UNCHANGED_REENTRY', 'MODIFIED_REENTRY')
+        );
+```
+
+---
+
+## 20. Exclusão da Própria Conta: FKs de Tickets e Rate Limiting (Migration V17)
+
+### Decisões e Justificativas:
+1. **Ajuste de FKs em `character_review_tickets`:**
+   - Na `V9`, `player_id` e `reviewer_id` referenciavam `users(id)` sem cláusula `ON DELETE`, bloqueando o hard-delete de contas que já tiveram ou revisaram tickets.
+   - `player_id` passa para `ON DELETE CASCADE` (tickets de fichas do próprio usuário excluído somem com ele) e `reviewer_id` passa para `ON DELETE SET NULL` (tickets de outros jogadores já revisados por um Mestre/Admin excluído preservam o histórico sem referência quebrada).
+2. **Tabela `account_deletion_attempts`:**
+   - Segue exatamente o modelo de `join_attempts` (`V11`): chave primária `user_id` **sem FK para `users`** para desacoplar a persistência do contador de tentativas em transações independentes, com bloqueios progressivos (3/5/10 falhas -> 1min/5min/30min) e expurgo explícito na exclusão bem-sucedida e em job diário.
+
+### DDL Aprovado:
+```sql
+ALTER TABLE character_review_tickets
+    DROP CONSTRAINT IF EXISTS character_review_tickets_player_id_fkey,
+    DROP CONSTRAINT IF EXISTS character_review_tickets_reviewer_id_fkey;
+
+ALTER TABLE character_review_tickets
+    ADD CONSTRAINT fk_review_tickets_player
+        FOREIGN KEY (player_id) REFERENCES users(id) ON DELETE CASCADE,
+    ADD CONSTRAINT fk_review_tickets_reviewer
+        FOREIGN KEY (reviewer_id) REFERENCES users(id) ON DELETE SET NULL;
+
+CREATE TABLE account_deletion_attempts (
+    user_id UUID PRIMARY KEY,
+    attempt_count INT NOT NULL DEFAULT 0,
+    blocked_until TIMESTAMPTZ NULL,
+    first_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX idx_account_deletion_attempts_last_attempt_at
+    ON account_deletion_attempts (last_attempt_at);
+```
+
+---
+
+## 21. Hardening de Identidade de Usuários e Versão de Token (Migration V18)
+
+### Decisões e Justificativas:
+1. **Unicidade case-insensitive em `users.username` (`ux_users_username_lower`):**
+   - Na `V1`, `idx_users_username` era apenas um índice não-único case-sensitive, permitindo corridas no cadastro e usernames duplicados diferenciados apenas por caixa (`Joao` vs `joao`).
+   - A migration executa deduplicação determinística antes de criar o índice único (`ROW_NUMBER()` por `LOWER(username)` ordenado por `created_at ASC, id ASC`), mantendo o nome original na conta mais antiga e atribuindo sufixos livres `_2`, `_3`, ... às demais (e também renomeia usernames legados com `@` que coincidam com o e-mail de outra conta), registrando `username_renamed_at`.
+   - O índice `idx_users_username` é removido por redundância após a criação de `ux_users_username_lower ON users (LOWER(username))`.
+2. **Controle de revogação de sessões (`token_version`):**
+   - `token_version INTEGER NOT NULL DEFAULT 0` permite revogação global de JWTs sem tabela de sessões (incrementado atomicamente via `UPDATE users SET token_version = token_version + 1` em trocas de senha/e-mail e revogação manual).
+3. **Auditoria de credenciais (`password_changed_at` e `username_renamed_at`):**
+   - `password_changed_at TIMESTAMPTZ NULL` registra a última troca de senha; `username_renamed_at TIMESTAMPTZ NULL` sinaliza contas cujo username foi ajustado na deduplicação para exibição de aviso no próximo login.
+
+### DDL Aprovado:
+```sql
+ALTER TABLE users
+    ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0,
+    ADD COLUMN password_changed_at TIMESTAMPTZ NULL,
+    ADD COLUMN username_renamed_at TIMESTAMPTZ NULL;
+
+-- (Bloco DO $$ de deduplicação determinística antes do índice único)
+
+DROP INDEX IF EXISTS idx_users_username;
+CREATE UNIQUE INDEX ux_users_username_lower ON users (LOWER(username));
+```
+
+---
+
+## 22. Rate Limiting de Alteração de Credenciais (Migration V19)
+
+### Decisões e Justificativas:
+1. **Tabela `credential_change_attempts` sem FK para `users`:**
+   - Segue o mesmo padrão de `account_deletion_attempts` (`V17`) e `join_attempts` (`V11`), permitindo gravar tentativas em transações `REQUIRES_NEW` isoladas que sobrevivem ao rollback de respostas `403`/`409`.
+   - Chave primária composta `(user_id, kind)` suporta três contadores independentes por usuário:
+     - `PASSWORD_CHECK`: bloqueio progressivo (3/5/10 falhas -> 1min/5min/30min) para operações com reautenticação por senha (`PATCH /me/email`, `PATCH /me/password`, `POST /me/sessions/revoke-all`).
+     - `EMAIL_CHANGE`: cota de 5 tentativas por hora (independente de sucesso ou `409`), evitando enumeração de e-mails cadastrados por usuários autenticados.
+     - `USERNAME_CHANGE`: cota de 5 alterações por hora para evitar squatting/spam de nomes.
+   - Removida explicitamente na exclusão de conta (`AccountDeletionService`) e periodicamente pelo `CredentialChangeAttemptCleanupJob`.
+
+### DDL Aprovado:
+```sql
+CREATE TABLE credential_change_attempts (
+    user_id UUID NOT NULL,
+    kind VARCHAR(32) NOT NULL
+        CONSTRAINT chk_credential_change_attempts_kind
+            CHECK (kind IN ('PASSWORD_CHECK', 'EMAIL_CHANGE', 'USERNAME_CHANGE')),
+    attempt_count INT NOT NULL DEFAULT 0,
+    blocked_until TIMESTAMPTZ NULL,
+    first_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, kind)
+);
+
+CREATE INDEX idx_credential_change_attempts_last_attempt_at
+    ON credential_change_attempts (last_attempt_at);
+```
+
 
 
 

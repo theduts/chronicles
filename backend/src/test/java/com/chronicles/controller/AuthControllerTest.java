@@ -37,7 +37,7 @@ class AuthControllerTest {
         RegisterRequest request = new RegisterRequest(
                 "user_" + unique,
                 "user_" + unique + "@chronicles.com",
-                "secret123"
+                "chronicles-pass-2026"
         );
 
         mockMvc.perform(post("/api/auth/register")
@@ -58,7 +58,7 @@ class AuthControllerTest {
         RegisterRequest request = new RegisterRequest(
                 "user_" + unique,
                 "duplicate_" + unique + "@chronicles.com",
-                "secret123"
+                "chronicles-pass-2026"
         );
 
         // First registration
@@ -106,7 +106,7 @@ class AuthControllerTest {
         RegisterRequest regRequest = new RegisterRequest(
                 "login_" + unique,
                 "login_" + unique + "@chronicles.com",
-                "pass12345"
+                "chronicles-pass-2026"
         );
 
         mockMvc.perform(post("/api/auth/register")
@@ -116,7 +116,7 @@ class AuthControllerTest {
 
         LoginRequest loginRequest = new LoginRequest(
                 "login_" + unique + "@chronicles.com",
-                "pass12345"
+                "chronicles-pass-2026"
         );
 
         mockMvc.perform(post("/api/auth/login")

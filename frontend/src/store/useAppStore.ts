@@ -3,6 +3,9 @@ import { persist, createJSONStorage } from 'zustand/middleware';
 import { ActiveScreen, User } from '../types';
 
 export interface LoginSession {
+  username?: string | null;
+  email?: string | null;
+  role?: User['role'] | null;
   lastViewMode?: string | null;
   lastCampaignDmSession?: string | null;
   lastCampaignPlayerSession?: string | null;
@@ -27,6 +30,12 @@ interface AppState {
   setLastCampaign: (role: 'player' | 'dm', campaignId: string | null) => void;
   syncSession: (session: LoginSession | null) => void;
   login: (token: string, user: User, session?: LoginSession) => void;
+  /**
+   * Troca só token e usuário, sem mexer em tela, modo ou campanha. Usada quando o servidor devolve um token
+   * novo para a mesma sessão (troca de e-mail/senha, sair de todos os dispositivos). Ao contrário de login(),
+   * não volta para o dashboard nem zera a ficha em edição.
+   */
+  replaceSession: (token: string, user: User) => void;
   logout: () => void;
 }
 
@@ -49,12 +58,26 @@ export const useAppStore = create<AppState>()(
       setLastCampaign: (role, campaignId) =>
         set(role === 'dm' ? { lastCampaignDm: campaignId } : { lastCampaignPlayer: campaignId }),
       syncSession: (session) =>
-        set(session ? {
-          viewRole: session.lastViewMode?.toUpperCase() === 'DM' ? 'dm' : 'player',
-          lastCampaignDm: session.lastCampaignDmSession ?? null,
-          lastCampaignPlayer: session.lastCampaignPlayerSession ?? null,
-          sessionSynced: true,
-        } : { sessionSynced: true }),
+        set((state) => {
+          if (!session) {
+            return { sessionSynced: true };
+          }
+          const updatedUser = state.user
+            ? {
+                ...state.user,
+                ...(session.email ? { email: session.email } : {}),
+                ...(session.username ? { username: session.username, name: session.username } : {}),
+                ...(session.role ? { role: session.role } : {}),
+              }
+            : state.user;
+          return {
+            user: updatedUser,
+            viewRole: session.lastViewMode?.toUpperCase() === 'DM' ? 'dm' : 'player',
+            lastCampaignDm: session.lastCampaignDmSession ?? null,
+            lastCampaignPlayer: session.lastCampaignPlayerSession ?? null,
+            sessionSynced: true,
+          };
+        }),
       toggleViewRole: () => set((state) => ({ viewRole: state.viewRole === 'dm' ? 'player' : 'dm' })),
       login: (token, user, session) =>
         set({
@@ -69,6 +92,7 @@ export const useAppStore = create<AppState>()(
           activeScreen: 'dashboard',
           characterUnderEditId: null,
         }),
+      replaceSession: (token, user) => set({ token, user }),
       logout: () =>
         set({
           token: null,
@@ -96,3 +120,58 @@ export const useAppStore = create<AppState>()(
     }
   )
 );
+
+// Sincroniza troca de token e logout entre abas abertas (decisions/info_alteration.md §4.3)
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (event) => {
+    if (event.key !== 'chronicles-app-storage') {
+      return;
+    }
+    const current = useAppStore.getState();
+    if (!event.newValue) {
+      if (current.token) {
+        current.logout();
+      }
+      return;
+    }
+    try {
+      const parsed = JSON.parse(event.newValue);
+      const nextState = parsed?.state;
+      const nextToken: string | null = nextState?.token ?? null;
+      const nextUser: User | null = nextState?.user ?? null;
+
+      if (!nextToken) {
+        if (current.token) {
+          current.logout();
+        }
+        return;
+      }
+
+      if (nextUser && (!current.token || !current.user || nextUser.id !== current.user.id)) {
+        // Outra aba entrou (com outro usuário, ou enquanto esta estava deslogada): nada da sessão anterior
+        // (tela, ficha em edição, modo, campanhas) pode continuar valendo. O cache do React Query é descartado
+        // pela troca de token (queryClient.ts).
+        useAppStore.setState({
+          token: nextToken,
+          user: nextUser,
+          activeScreen: 'dashboard',
+          characterUnderEditId: null,
+          viewRole: nextState?.viewRole === 'dm' ? 'dm' : 'player',
+          lastCampaignDm: nextState?.lastCampaignDm ?? null,
+          lastCampaignPlayer: nextState?.lastCampaignPlayer ?? null,
+          sessionSynced: false,
+        });
+        return;
+      }
+
+      if (nextToken !== current.token || JSON.stringify(nextUser) !== JSON.stringify(current.user)) {
+        useAppStore.setState({
+          token: nextToken,
+          user: nextUser ?? current.user,
+        });
+      }
+    } catch {
+      // Ignora payload malformado no localStorage
+    }
+  });
+}

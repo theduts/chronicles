@@ -2,7 +2,14 @@ import React from 'react';
 import { ClipboardList } from 'lucide-react';
 import Modal from './Modal';
 import { CharacterReviewTicket } from '../types';
-import { ReviewTicketDiff, ReviewTicketStatusBadge, formatTicketDate } from './ReviewTicketDiff';
+import {
+  ReviewTicketDiff,
+  ReviewTicketStatusBadge,
+  ReviewTicketTypeBadge,
+  EntryIntegrityBadge,
+  EntryIntegrityBanner,
+  formatTicketDate,
+} from './ReviewTicketDiff';
 
 interface ReviewTicketModalProps {
   ticket: CharacterReviewTicket | null;
@@ -30,14 +37,20 @@ export default function ReviewTicketModal({ ticket, onClose, children, footer, s
     >
       {ticket && (
         <>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-sans text-on-surface-variant">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs font-sans text-on-surface-variant">
             <ReviewTicketStatusBadge status={ticket.status} />
+            <ReviewTicketTypeBadge ticketType={ticket.ticketType} />
+            <EntryIntegrityBadge integrity={ticket.entryIntegrity} />
             {showPlayer && <span>Jogador: <strong className="text-on-surface">{ticket.playerName}</strong></span>}
             <span>Enviado em {formatTicketDate(ticket.createdAt)}</span>
             {ticket.reviewedAt && (
               <span>Resolvido por {ticket.reviewerName || 'Mestre'} em {formatTicketDate(ticket.reviewedAt)}</span>
             )}
           </div>
+
+          {ticket.ticketType === 'ENTRY' && (
+            <EntryIntegrityBanner integrity={ticket.entryIntegrity} />
+          )}
 
           {ticket.dmFeedback && (
             <p className="text-sm font-sans text-on-surface-variant border-l-2 border-primary/60 pl-3 italic">

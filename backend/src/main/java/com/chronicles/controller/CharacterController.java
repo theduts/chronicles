@@ -1,6 +1,8 @@
 package com.chronicles.controller;
 
 import com.chronicles.domain.User;
+import com.chronicles.dto.character.CharacterCampaignLinkRequest;
+import com.chronicles.dto.character.CharacterLiveStatsRequest;
 import com.chronicles.dto.character.CharacterRequest;
 import com.chronicles.dto.character.CharacterResponse;
 import com.chronicles.dto.character.PortraitRequest;
@@ -113,5 +115,26 @@ public class CharacterController {
     ) {
         characterService.removePortrait(id, user);
         return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/{id}/live-stats")
+    @Operation(summary = "Atualizar atributos vitais (dano/gasto) e tesouro", description = "Atualiza diretamente os campos de edição livre da ficha sem entrar no fluxo de revisão do Mestre.")
+    public ResponseEntity<CharacterResponse> updateLiveStats(
+            @PathVariable UUID id,
+            @Valid @RequestBody CharacterLiveStatsRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        return ResponseEntity.ok(characterService.updateLiveStats(id, request, user));
+    }
+
+    @PatchMapping("/{id}/campaign")
+    @Operation(summary = "Vincular ou desvincular personagem de uma campanha", description = "Desvincula livremente (campaignId = null) ou solicita entrada na campanha (sujeita à aprovação inicial do Mestre, exceto quando o dono é o próprio Mestre da campanha ou administrador).")
+    public ResponseEntity<CharacterResponse> updateCharacterCampaign(
+            @PathVariable UUID id,
+            @RequestBody(required = false) CharacterCampaignLinkRequest request,
+            @AuthenticationPrincipal User user
+    ) {
+        UUID campaignId = request != null ? request.getCampaignId() : null;
+        return ResponseEntity.ok(characterService.updateCharacterCampaign(id, campaignId, user));
     }
 }

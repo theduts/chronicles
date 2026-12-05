@@ -11,4 +11,5 @@ import java.util.UUID;
 public interface ContractRepository extends JpaRepository<Contract, UUID> {
     List<Contract> findAllByCampaignIdOrderByCreatedAtDesc(UUID campaignId);
     List<Contract> findAllByCampaignIdAndStatusOrderByCreatedAtDesc(UUID campaignId, String status);
+    long countByCampaignId(UUID campaignId);
 }

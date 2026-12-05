@@ -1,6 +1,8 @@
 package com.chronicles.dto.review;
 
+import com.chronicles.domain.EntryIntegrityStatus;
 import com.chronicles.domain.ReviewTicketStatus;
+import com.chronicles.domain.ReviewTicketType;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -25,6 +27,8 @@ public class ReviewTicketResponse {
     private UUID reviewerId;
     private String reviewerName;
     private ReviewTicketStatus status;
+    private ReviewTicketType ticketType;
+    private EntryIntegrityStatus entryIntegrity;
     private JsonNode changes;
     private String dmFeedback;
     private Instant createdAt;

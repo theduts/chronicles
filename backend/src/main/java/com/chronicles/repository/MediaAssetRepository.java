@@ -39,6 +39,37 @@ public interface MediaAssetRepository extends JpaRepository<MediaAsset, UUID> {
     @Modifying
     long deleteByCampaignId(@Param("campaignId") UUID campaignId);
 
+    @Query("SELECT DISTINCT m.storageKey FROM MediaAsset m WHERE m.ownerId = :ownerId")
+    List<String> findDistinctStorageKeysByOwnerId(@Param("ownerId") UUID ownerId);
+
+    @Query("SELECT DISTINCT m.storageKey FROM MediaAsset m WHERE m.ownerId = :ownerId OR m.campaignId IN :campaignIds")
+    List<String> findDistinctStorageKeysByOwnerIdOrCampaignIds(
+            @Param("ownerId") UUID ownerId,
+            @Param("campaignIds") java.util.Collection<UUID> campaignIds
+    );
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT m FROM MediaAsset m WHERE m.ownerId = :ownerId ORDER BY m.storageKey ASC")
+    List<MediaAsset> findAllByOwnerIdForUpdate(@Param("ownerId") UUID ownerId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT m FROM MediaAsset m WHERE m.ownerId = :ownerId OR m.campaignId IN :campaignIds ORDER BY m.storageKey ASC")
+    List<MediaAsset> findAllByOwnerIdOrCampaignIdsForUpdate(
+            @Param("ownerId") UUID ownerId,
+            @Param("campaignIds") java.util.Collection<UUID> campaignIds
+    );
+
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM MediaAsset m WHERE m.ownerId = :ownerId")
+    int deleteByOwnerId(@Param("ownerId") UUID ownerId);
+
+    @Modifying(flushAutomatically = true)
+    @Query("DELETE FROM MediaAsset m WHERE m.ownerId = :ownerId OR m.campaignId IN :campaignIds")
+    int deleteByOwnerIdOrCampaignIds(
+            @Param("ownerId") UUID ownerId,
+            @Param("campaignIds") java.util.Collection<UUID> campaignIds
+    );
+
     List<MediaAsset> findByStatusAndCreatedAtBefore(MediaAssetStatus status, Instant cutoff);
 
     List<MediaAsset> findByCreatedAtBefore(Instant cutoff);

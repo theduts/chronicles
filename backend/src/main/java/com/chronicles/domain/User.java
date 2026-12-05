@@ -54,6 +54,16 @@ public class User implements UserDetails {
     @Column(name = "last_campaign_player_session")
     private UUID lastCampaignPlayerSession;
 
+    @Column(name = "token_version", nullable = false)
+    @Builder.Default
+    private Integer tokenVersion = 0;
+
+    @Column(name = "password_changed_at")
+    private Instant passwordChangedAt;
+
+    @Column(name = "username_renamed_at")
+    private Instant usernameRenamedAt;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;

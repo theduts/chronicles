@@ -161,6 +161,47 @@ public class MediaAssetService {
     }
 
     @Transactional
+    public java.util.List<String> lockStorageKeysByOwnerAndCampaigns(UUID ownerId, java.util.Collection<UUID> campaignIds) {
+        if (ownerId == null) {
+            return java.util.List.of();
+        }
+        boolean hasCampaigns = campaignIds != null && !campaignIds.isEmpty();
+        java.util.List<MediaAsset> locked = hasCampaigns
+                ? mediaAssetRepository.findAllByOwnerIdOrCampaignIdsForUpdate(ownerId, campaignIds)
+                : mediaAssetRepository.findAllByOwnerIdForUpdate(ownerId);
+        return locked.stream()
+                .map(MediaAsset::getStorageKey)
+                .distinct()
+                .toList();
+    }
+
+    @Transactional
+    public void deleteByOwnerAndCampaigns(UUID ownerId, java.util.Collection<UUID> campaignIds) {
+        java.util.List<String> keys = lockStorageKeysByOwnerAndCampaigns(ownerId, campaignIds);
+        deleteLockedByOwnerAndCampaigns(ownerId, campaignIds, keys);
+    }
+
+    @Transactional
+    public void deleteLockedByOwnerAndCampaigns(
+            UUID ownerId,
+            java.util.Collection<UUID> campaignIds,
+            java.util.List<String> lockedKeys
+    ) {
+        if (ownerId == null || lockedKeys == null || lockedKeys.isEmpty()) {
+            return;
+        }
+        boolean hasCampaigns = campaignIds != null && !campaignIds.isEmpty();
+        if (hasCampaigns) {
+            mediaAssetRepository.deleteByOwnerIdOrCampaignIds(ownerId, campaignIds);
+        } else {
+            mediaAssetRepository.deleteByOwnerId(ownerId);
+        }
+        for (String key : lockedKeys) {
+            removeObjectAfterCommit(key);
+        }
+    }
+
+    @Transactional
     public void deleteAssetAndObject(MediaAsset asset) {
         if (asset == null) {
             return;

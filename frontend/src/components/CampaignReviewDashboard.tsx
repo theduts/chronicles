@@ -3,7 +3,7 @@ import { ShieldCheck, ShieldAlert, RefreshCw, ChevronRight } from 'lucide-react'
 import { CharacterReviewTicket } from '../types';
 import { useCampaignReviewTickets } from '../hooks/useReviewTickets';
 import { ListRowSkeleton } from './ui/Skeleton';
-import { ReviewTicketStatusBadge, formatTicketDate } from './ReviewTicketDiff';
+import { ReviewTicketStatusBadge, ReviewTicketTypeBadge, EntryIntegrityBadge, formatTicketDate } from './ReviewTicketDiff';
 import ReviewTicketModal from './ReviewTicketModal';
 
 interface CampaignReviewDashboardProps {
@@ -34,6 +34,8 @@ export default function CampaignReviewDashboard({ campaignId }: CampaignReviewDa
           <span className="font-mono text-xs text-outline">#{ticket.ticketNumber}</span>
           <h4 className="font-serif text-base font-bold text-on-surface truncate">{ticket.characterName}</h4>
           <ReviewTicketStatusBadge status={ticket.status} />
+          <ReviewTicketTypeBadge ticketType={ticket.ticketType} />
+          <EntryIntegrityBadge integrity={ticket.entryIntegrity} />
         </div>
         <p className="font-sans text-xs text-on-surface-variant">
           {ticket.playerName} • {formatTicketDate(ticket.createdAt)}

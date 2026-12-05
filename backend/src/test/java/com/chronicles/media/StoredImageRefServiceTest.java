@@ -100,10 +100,10 @@ class StoredImageRefServiceTest {
 
     @AfterEach
     void tearDown() {
-        jdbcTemplate.update("DELETE FROM media_assets");
-        jdbcTemplate.update("DELETE FROM campaign_players");
-        jdbcTemplate.update("DELETE FROM campaigns");
-        jdbcTemplate.update("DELETE FROM users");
+        jdbcTemplate.update("DELETE FROM media_assets WHERE owner_id IN (?, ?)", userA.getId(), userB.getId());
+        jdbcTemplate.update("DELETE FROM campaign_players WHERE campaign_id IN (?, ?)", campaignA, campaignB);
+        jdbcTemplate.update("DELETE FROM campaigns WHERE id IN (?, ?)", campaignA, campaignB);
+        jdbcTemplate.update("DELETE FROM users WHERE id IN (?, ?)", userA.getId(), userB.getId());
     }
 
     private MediaAsset createAsset(String key, UUID ownerId, UUID campaignId, MediaAssetStatus status) {

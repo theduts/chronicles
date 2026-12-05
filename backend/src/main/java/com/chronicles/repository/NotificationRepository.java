@@ -82,6 +82,14 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
     @Query("delete from Notification n where n.read = false and n.createdAt < :cutoff")
     int deleteUnreadCreatedBefore(@Param("cutoff") Instant cutoff);
 
+    @Modifying(flushAutomatically = true)
+    @Query("delete from Notification n where n.type = com.chronicles.domain.NotificationType.REVIEW_REQUESTED and n.refId in :ticketIds")
+    int deleteReviewRequestedByRefIds(@Param("ticketIds") Collection<UUID> ticketIds);
+
+    @Modifying(flushAutomatically = true)
+    @Query("delete from Notification n where n.type in (com.chronicles.domain.NotificationType.INVITE_RECEIVED, com.chronicles.domain.NotificationType.INVITE_DECLINED) and n.refId in :inviteIds")
+    int deleteInviteNotificationsByRefIds(@Param("inviteIds") Collection<UUID> inviteIds);
+
     interface CharacterNameProjection {
         UUID getId();
         String getName();

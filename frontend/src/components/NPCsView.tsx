@@ -402,7 +402,7 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
 
   const user = useAppStore((s) => s.user);
   const canRemove = true;
-  const removeActor = user?.role === 'ROLE_ADMIN' ? 'admin' : 'owner';
+  const removeActor = isAdminUser(user) ? 'admin' : 'owner';
 
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);

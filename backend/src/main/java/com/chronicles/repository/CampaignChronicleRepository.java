@@ -22,5 +22,6 @@ public interface CampaignChronicleRepository extends JpaRepository<CampaignChron
     );
 
     boolean existsByCampaignIdAndSessionNumber(UUID campaignId, Integer sessionNumber);
+    long countByCampaignId(UUID campaignId);
     void deleteAllByCampaignId(UUID campaignId);
 }

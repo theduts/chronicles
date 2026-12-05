@@ -1,0 +1,10 @@
+# Perfil de producao: exige JWT_SECRET_KEY explicito (sem fallback) e desabilita OpenAPI/Swagger.
+security:
+  jwt:
+    secret-key: ${JWT_SECRET_KEY}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

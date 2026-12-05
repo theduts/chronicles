@@ -1351,11 +1351,11 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                 <div className="grid grid-cols-2 gap-4 bg-surface-container px-4 py-3 border border-outline-variant/20 text-left">
                   <div>
                     <span className="block font-sans text-micro text-on-surface-variant/50 font-bold tracking-widest uppercase">Nome da Campanha</span>
-                    <span className="font-sans text-xs text-on-surface font-bold mt-0.5 block">O Crepúsculo de Occultus</span>
+                    <span className="font-sans text-xs text-on-surface font-bold mt-0.5 block">{activeCampaign?.name || '—'}</span>
                   </div>
                   <div>
                     <span className="block font-sans text-micro text-on-surface-variant/50 font-bold tracking-widest uppercase">Mestre do Jogo (DM)</span>
-                    <span className="font-sans text-xs text-on-surface font-bold mt-0.5 block">Mestre Murilo Dutra</span>
+                    <span className="font-sans text-xs text-on-surface font-bold mt-0.5 block">{activeCampaign?.dmName || '—'}</span>
                   </div>
                 </div>
 
