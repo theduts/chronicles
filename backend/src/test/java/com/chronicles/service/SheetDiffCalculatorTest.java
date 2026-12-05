@@ -97,6 +97,7 @@ class SheetDiffCalculatorTest {
                         .psi(StatPoint.builder().valorFinal(100).esforcoMental(0).estadoMental("Saudável").build())
                         .heroicos(StatPoint.builder().valorFinal(3).danoSofrido(0).build())
                         .magia(StatPoint.builder().valorFinal(10).magiaExaurida(0).build())
+                        .fe(StatPoint.builder().valorFinal(5).feExaurida(0).build())
                         .build())
                 .treasure(Treasure.builder().ouro(5).prata(10).bronze(20).build())
                 .descricaoEfeitos("Efeito antigo")
@@ -108,6 +109,7 @@ class SheetDiffCalculatorTest {
                         .psi(StatPoint.builder().valorFinal(100).esforcoMental(30).estadoMental("Instável").build())
                         .heroicos(StatPoint.builder().valorFinal(3).danoSofrido(2).build())
                         .magia(StatPoint.builder().valorFinal(10).magiaExaurida(6).build())
+                        .fe(StatPoint.builder().valorFinal(5).feExaurida(3).build())
                         .build())
                 .treasure(Treasure.builder().ouro(99).prata(88).bronze(77).build())
                 .descricaoEfeitos("Efeito novo")
@@ -121,6 +123,7 @@ class SheetDiffCalculatorTest {
         assertTrue(delta.at("/statusPoints/psi").isMissingNode());
         assertTrue(delta.at("/statusPoints/heroicos").isMissingNode());
         assertTrue(delta.at("/statusPoints/magia").isMissingNode());
+        assertTrue(delta.at("/statusPoints/fe").isMissingNode());
         assertEquals(20, delta.at("/statusPoints/vida/valorFinal/last").asInt());
         assertEquals(25, delta.at("/statusPoints/vida/valorFinal/new").asInt());
     }

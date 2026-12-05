@@ -195,6 +195,7 @@ class CharacterLiveStatsControllerTest {
                 .sanidadeGasto(45) // 110 - 45 = 65 -> Instável
                 .heroismoGasto(2)
                 .magiaGasto(4)
+                .feGasto(3)
                 .treasureOuro(15)
                 .treasurePrata(8)
                 .treasureBronze(99)
@@ -215,6 +216,7 @@ class CharacterLiveStatsControllerTest {
                 .andExpect(jsonPath("$.statusPoints.heroicos.danoSofrido").value(2))
                 .andExpect(jsonPath("$.statusPoints.magia.valorFinal").value(12))
                 .andExpect(jsonPath("$.statusPoints.magia.magiaExaurida").value(4))
+                .andExpect(jsonPath("$.statusPoints.fe.feExaurida").value(3))
                 .andExpect(jsonPath("$.treasure.ouro").value(15))
                 .andExpect(jsonPath("$.treasure.prata").value(8))
                 .andExpect(jsonPath("$.treasure.bronze").value(99))

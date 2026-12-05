@@ -109,6 +109,7 @@ public class CharacterService {
 
     @Transactional
     public CharacterResponse createCharacter(CharacterRequest request, User user) {
+        MagicRulesValidator.validate(request);
         Campaign targetCampaign = assertCanLinkCampaign(request.getCampaignId(), user);
         CharacterSheet sheet = characterMapper.extractSheet(request);
 
@@ -157,6 +158,7 @@ public class CharacterService {
         if (!ownership.getUserId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o proprietário pode alterar a ficha");
         }
+        MagicRulesValidator.validate(request);
 
         UUID existingCampaignId = ownership.getCampaignId();
         UUID requestedCampaignId = request.getCampaignId();
@@ -378,7 +380,8 @@ public class CharacterService {
         if (request.getVidaDanoSofrido() != null
                 || request.getSanidadeGasto() != null
                 || request.getHeroismoGasto() != null
-                || request.getMagiaGasto() != null) {
+                || request.getMagiaGasto() != null
+                || request.getFeGasto() != null) {
             StatusPoints sp = sheet.getStatusPoints() != null ? sheet.getStatusPoints() : new StatusPoints();
             sheet.setStatusPoints(sp);
 
@@ -405,6 +408,11 @@ public class CharacterService {
                 StatPoint magia = sp.getMagia() != null ? sp.getMagia() : new StatPoint();
                 magia.setMagiaExaurida(request.getMagiaGasto());
                 sp.setMagia(magia);
+            }
+            if (request.getFeGasto() != null) {
+                StatPoint fe = sp.getFe() != null ? sp.getFe() : new StatPoint();
+                fe.setFeExaurida(request.getFeGasto());
+                sp.setFe(fe);
             }
         }
 
@@ -704,6 +712,7 @@ public class CharacterService {
         if (!character.getUser().getId().equals(user.getId()) && user.getRole() != Role.ROLE_ADMIN) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Apenas o proprietário pode submeter para revisão");
         }
+        MagicRulesValidator.validate(request);
 
         assertCanLinkCampaign(request.getCampaignId(), user);
 
@@ -782,6 +791,7 @@ public class CharacterService {
         if (character.getCurrentLevel() >= 15) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O personagem já atingiu o nível máximo (15)");
         }
+        MagicRulesValidator.validate(request);
 
         int nextLevel = character.getCurrentLevel() + 1;
         int reqXp = XP_BY_LEVEL.getOrDefault(nextLevel, 0);

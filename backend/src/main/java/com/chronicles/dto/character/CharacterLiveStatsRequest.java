@@ -31,6 +31,9 @@ public class CharacterLiveStatsRequest {
     @Min(value = 0, message = "Gasto de magia não pode ser negativo")
     private Integer magiaGasto;
 
+    @Min(value = 0, message = "Gasto de fé não pode ser negativo")
+    private Integer feGasto;
+
     @Min(value = 0, message = "Quantidade de ouro não pode ser negativa")
     private Integer treasureOuro;
 

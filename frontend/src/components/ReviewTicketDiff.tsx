@@ -50,6 +50,7 @@ const HIDDEN_PATHS = [
   'statusPoints/psi/estadoMental',
   'statusPoints/heroicos/danoSofrido',
   'statusPoints/magia/magiaExaurida',
+  'statusPoints/fe/feExaurida',
 ];
 
 const sectionIndexOf = (top: string): number => {
@@ -107,7 +108,7 @@ const FIELD_LABELS: Record<string, string> = {
   gasto: 'gasto', atributo: 'atributo', atkGasto: 'gasto em ataque', defGasto: 'gasto em defesa',
   chosenSubgroup: 'subgrupo escolhido', pontosGratis: 'pontos grátis', sliderVal: 'ajuste', cost: 'custo',
   // Magias e distribuição de Focus.
-  baseCost: 'custo base', focus: 'focus', range: 'alcance', baseRange: 'alcance base',
+  forma: 'forma da magia', baseCost: 'custo base', focus: 'focus', range: 'alcance', baseRange: 'alcance base',
   duration: 'duração', description: 'descrição', criar: 'Criar', controlar: 'Controlar', entender: 'Entender',
   caminhosValores: 'caminhos', caminhos: 'caminhos', caminhoNome: 'caminho principal', caminhoValor: 'valor do caminho principal',
   // Efeitos de aprimoramento vinculados a uma arma/item do inventário.

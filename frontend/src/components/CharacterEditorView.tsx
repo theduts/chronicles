@@ -4,13 +4,41 @@ import ReactMarkdown from 'react-markdown';
 import { motion, AnimatePresence } from 'motion/react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCampaignReviewTickets } from '../hooks/useReviewTickets';
-import { ReviewTicketDiff } from './ReviewTicketDiff';
+import {
+  ReviewTicketDiff,
+  ReviewTicketTypeBadge,
+  EntryIntegrityBadge,
+  EntryIntegrityBanner,
+} from './ReviewTicketDiff';
 import { api } from '../services/api';
 import { deleteImage } from '../services/api/upload';
-import { updateCharacterPortrait, removeCharacterPortrait, updateCharacterCampaign } from '../hooks/useCharacterMutations';
+import { updateCharacterPortrait, removeCharacterPortrait, updateCharacterCampaign, updateCharacterLiveStats, CharacterLiveStatsPayload } from '../hooks/useCharacterMutations';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
 import ImageField from './ImageField';
 import { isAdminUser } from '../utils/roles';
+import {
+  MAGIC_PATHS,
+  MAGIC_FORMS,
+  MAGIC_FORM_LABELS,
+  PATH_MAX,
+  FORM_MAX,
+  PODERES_MAGICOS,
+  PONTOS_DE_FE,
+  MagicForm,
+  parseEnhancementLevel,
+  getMagicProfile,
+  getArcaneMagicPoints,
+  getArcaneFocusPoints,
+  getFaithPoints,
+  getRitualFocus,
+  getBaseSpellCost,
+  getAllocatedPoints,
+  applyPotencializar,
+  parseFocusString,
+  formatFocusString,
+  validateFocusAllocation,
+  getExclusiveMagicEnhancement,
+} from '../utils/magicRules';
 import { useAppStore } from '../store/useAppStore';
 import { queryClient } from '../queryClient';
 import { Trash2, Shirt, PawPrint, TrendingUp, BookOpen, BookMarked, Download, Edit, Unlock, Lock } from 'lucide-react';
@@ -775,20 +803,8 @@ const DEFAULT_NEW_CHARACTER = (): Character => ({
     ipMagico: 0,
     durabilidadeArmadura: { atual: 0, total: 0 },
   },
-  aprimoramentosPositivos: [
-    "",
-    "",
-    "",
-    "",
-    ""
-  ],
-  aprimoramentosNegativos: [
-    "",
-    "",
-    "",
-    "",
-    ""
-  ],
+  aprimoramentosPositivos: [],
+  aprimoramentosNegativos: [],
   descricaoEfeitos: "",
   campaignGenres: {
     arkanun: false,
@@ -1031,6 +1047,7 @@ export default function CharacterEditorView({
           id: String(c.id),
           name: c.name,
           dmName: c.dmName || '',
+          dmId: c.dmId ? String(c.dmId) : undefined,
           players: Array.isArray(c.players) ? c.players : [],
           subtitulo: c.subtitulo,
           universo: c.universo,
@@ -1045,7 +1062,7 @@ export default function CharacterEditorView({
     },
   });
 
-  const availableCampaigns = propCampaigns && propCampaigns.length > 0 ? propCampaigns : serverUserCampaigns;
+  const availableCampaigns = serverUserCampaigns.length > 0 ? serverUserCampaigns : (propCampaigns || []);
   const [originalChar, setOriginalChar] = useState<Character | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [fichaAnimStatus, setFichaAnimStatus] = useState<'idle' | 'approving' | 'rejecting'>('idle');
@@ -1246,8 +1263,9 @@ export default function CharacterEditorView({
       origVal = originalChar.skills || [];
       currVal = editedChar.skills || [];
     } else if (sectionKey === 'aprimoramentos') {
-      return JSON.stringify(originalChar.aprimoramentosPositivos) !== JSON.stringify(editedChar.aprimoramentosPositivos) ||
-             JSON.stringify(originalChar.aprimoramentosNegativos) !== JSON.stringify(editedChar.aprimoramentosNegativos);
+      const clean = (arr?: string[]) => (arr || []).filter(s => s && s.trim());
+      return JSON.stringify(clean(originalChar.aprimoramentosPositivos)) !== JSON.stringify(clean(editedChar.aprimoramentosPositivos)) ||
+             JSON.stringify(clean(originalChar.aprimoramentosNegativos)) !== JSON.stringify(clean(editedChar.aprimoramentosNegativos));
     } else if (sectionKey === 'montaria') {
       origVal = originalChar.montariaEspecial;
       currVal = editedChar.montariaEspecial;
@@ -1391,6 +1409,30 @@ export default function CharacterEditorView({
   );
   const isAdmin = isAdminUser(user);
   const isAdminModeration = Boolean(isAdmin && !isOwner);
+  const serverChar = characters.find((c) => c.id === characterId);
+  const isEntryPending = Boolean(editedChar.isCampaignEntryPending || serverChar?.isCampaignEntryPending);
+  const isPendingReview = Boolean(editedChar.isPendingDMReview || serverChar?.isPendingDMReview);
+  const isCharacterCampaignDm = Boolean(
+    editedChar.campaignId &&
+    (availableCampaigns || []).find((c) => c.id === editedChar.campaignId)?.isDm
+  );
+  const isFreeEditMode = !editedChar.campaignId || isCharacterCampaignDm || isAdmin;
+  const canFreeEditLiveStats = !characterId || ((isOwner || isAdmin) && userRole !== 'dm' && !isEntryPending);
+  const [isUpdatingCampaign, setIsUpdatingCampaign] = useState(false);
+
+  const extractLiveStats = (char: Character) => ({
+    vidaDanoSofrido: Math.max(0, Math.round(Number(char?.statusPoints?.vida?.danoSofrido) || 0)),
+    sanidadeGasto: Math.max(0, Math.round(Number(char?.statusPoints?.psi?.esforcoMental) || 0)),
+    heroismoGasto: Math.max(0, Math.round(Number(char?.statusPoints?.heroicos?.danoSofrido) || 0)),
+    magiaGasto: Math.max(0, Math.round(Number(char?.statusPoints?.magia?.magiaExaurida) || 0)),
+    feGasto: Math.max(0, Math.round(Number(char?.statusPoints?.fe?.feExaurida) || 0)),
+    treasureOuro: Math.max(0, Math.round(Number(char?.treasure?.ouro) || 0)),
+    treasurePrata: Math.max(0, Math.round(Number(char?.treasure?.prata) || 0)),
+    treasureBronze: Math.max(0, Math.round(Number(char?.treasure?.bronze) || 0)),
+    descricaoEfeitos: String(char?.descricaoEfeitos ?? ''),
+  });
+
+  const persistedLiveStatsRef = useRef<ReturnType<typeof extractLiveStats> | null>(null);
 
   const canRemovePortrait = Boolean(isOwner || isDmModeration || isAdminModeration);
   const portraitRemoveActor: 'owner' | 'dm-moderation' | 'admin' = isDmModeration
@@ -1921,99 +1963,31 @@ export default function CharacterEditorView({
     toast.success('Focos alocados com sucesso!');
   };
 
-  const getPathAffinityBadge = (pathName: string): { label: string; bgClass: string; textClass: string; borderClass: string } | null => {
-    const classLower = (editedChar.classKit || '').toLowerCase().trim();
-    const alignment = editedChar.alinhamento || 'Neutro';
-
-    if (classLower === 'mago') {
-      if (pathName === 'Arcano') {
-        return { label: 'Canônico / Recomendado', bgClass: 'bg-purple-950/40', textClass: 'text-purple-400', borderClass: 'border-purple-800' };
-      }
-    } else if (classLower === 'paladino') {
-      if (['Luz', 'Água'].includes(pathName)) {
-        return { label: 'Canônico / Alinhado', bgClass: 'bg-amber-950/40', textClass: 'text-secondary', borderClass: 'border-amber-800' };
-      }
-    } else if (classLower === 'druida') {
-      if (['Terra', 'Água', 'Ar', 'Animais', 'Plantas'].includes(pathName)) {
-        return { label: 'Canônico / Alinhado', bgClass: 'bg-emerald-950/40', textClass: 'text-emerald-400', borderClass: 'border-emerald-800' };
-      }
-    } else if (classLower === 'clérigo' || classLower === 'clerigo') {
-      if (alignment === 'Bondoso') {
-        if (pathName === 'Luz') {
-          return { label: 'Canônico / Alinhado', bgClass: 'bg-emerald-950/40', textClass: 'text-emerald-400', borderClass: 'border-emerald-800' };
-        }
-        if (pathName === 'Trevas') {
-          return { label: 'Oposto / Desaconselhado', bgClass: 'bg-rose-950/40', textClass: 'text-rose-400', borderClass: 'border-rose-800' };
-        }
-      } else if (alignment === 'Maligno') {
-        if (pathName === 'Trevas') {
-          return { label: 'Canônico / Alinhado', bgClass: 'bg-emerald-950/40', textClass: 'text-emerald-400', borderClass: 'border-emerald-800' };
-        }
-        if (pathName === 'Luz') {
-          return { label: 'Oposto / Desaconselhado', bgClass: 'bg-rose-950/40', textClass: 'text-rose-400', borderClass: 'border-rose-800' };
-        }
-      } else if (alignment === 'Neutro') {
-        if (['Caos', 'Arcano'].includes(pathName)) {
-          return { label: 'Canônico / Alinhado', bgClass: 'bg-blue-950/40', textClass: 'text-blue-400', borderClass: 'border-blue-800' };
-        }
-      }
-    }
-    return null;
-  };
-
-  const parseFocusString = (focusStr: string) => {
-    const result: { criar: number; controlar: number; entender: number; caminhos: { [key: string]: number } } = {
-      criar: 0,
-      controlar: 0,
-      entender: 0,
-      caminhos: {}
-    };
-    
-    if (!focusStr) return result;
-    
-    const cleaned = focusStr.toLowerCase();
-    
-    const criarMatch = cleaned.match(/criar\s*(\d+)/);
-    if (criarMatch) result.criar = parseInt(criarMatch[1], 10);
-    
-    const controlarMatch = cleaned.match(/controlar\s*(\d+)/);
-    if (controlarMatch) result.controlar = parseInt(controlarMatch[1], 10);
-    
-    const entenderMatch = cleaned.match(/entender\s*(\d+)/);
-    if (entenderMatch) result.entender = parseInt(entenderMatch[1], 10);
-    
-    const paths = ['luz', 'trevas', 'água', 'fogo', 'terra', 'ar', 'humanos', 'animais', 'plantas', 'metais', 'arcano', 'caos'];
-    paths.forEach(p => {
-      const regex = new RegExp(`${p}\\s*(\\d+)`);
-      const match = cleaned.match(regex);
-      if (match) {
-        const capName = p.charAt(0).toUpperCase() + p.slice(1);
-        result.caminhos[capName] = parseInt(match[1], 10);
-      }
-    });
-    
-    return result;
-  };
-
   const handleSaveSpell = () => {
     if (!editingSpell || !editingSpell.name || !editingSpell.name.trim()) {
       toast.error('O feitiço precisa de um nome.');
       return;
     }
 
-    // Build the dynamic focus string
-    const parts: string[] = [];
-    if ((editingSpell.criar || 0) > 0) parts.push(`Criar ${editingSpell.criar}`);
-    if ((editingSpell.controlar || 0) > 0) parts.push(`Controlar ${editingSpell.controlar}`);
-    if ((editingSpell.entender || 0) > 0) parts.push(`Entender ${editingSpell.entender}`);
-    if (editingSpell.caminhosValores) {
-      Object.entries(editingSpell.caminhosValores).forEach(([nome, valor]) => {
-        if ((Number(valor) || 0) > 0) {
-          parts.push(`${nome} ${valor}`);
-        }
-      });
+    // Forma marcada (D6) e Caminhos com pontos; Feiticeiro não usa Formas (Cap. 5, L127).
+    const spellForma: MagicForm | undefined = isFeiticeiro ? undefined : (editingSpell.forma || 'criar');
+    const formValues = isFeiticeiro
+      ? { criar: 0, controlar: 0, entender: 0 }
+      : { criar: editingSpell.criar || 0, controlar: editingSpell.controlar || 0, entender: editingSpell.entender || 0 };
+    const cleanCaminhos: { [nome: string]: number } = {};
+    Object.entries(editingSpell.caminhosValores || {}).forEach(([nome, valor]) => {
+      const v = Number(valor) || 0;
+      if (v > 0) cleanCaminhos[nome] = v;
+    });
+    if (Object.keys(cleanCaminhos).length === 0) {
+      toast.error('Coloque pelo menos 1 ponto em um Caminho.');
+      return;
     }
-    const calculatedFocusStr = parts.join(', ') || 'Nenhum';
+    if (isDivine && getAllocatedPoints({ ...formValues, caminhosValores: cleanCaminhos }) > totalFaithPoints) {
+      toast.error(`A magia passa dos seus ${totalFaithPoints} Pontos de Fé.`);
+      return;
+    }
+    const calculatedFocusStr = formatFocusString({ forma: spellForma, ...formValues, caminhosValores: cleanCaminhos });
 
     const isPotVal = hasPotencializarMagia(editedChar.aprimoramentosPositivos);
 
@@ -2080,10 +2054,9 @@ export default function CharacterEditorView({
             baseDurationMM: baseMM,
             baseDurationSS: baseSS,
             description: editingSpell.description || '',
-            criar: editingSpell.criar || 0,
-            controlar: editingSpell.controlar || 0,
-            entender: editingSpell.entender || 0,
-            caminhosValores: editingSpell.caminhosValores || {}
+            ...formValues,
+            caminhosValores: cleanCaminhos,
+            forma: spellForma
           };
         }
       } else {
@@ -2103,10 +2076,9 @@ export default function CharacterEditorView({
           baseDurationMM: baseMM,
           baseDurationSS: baseSS,
           description: editingSpell.description || '',
-          criar: editingSpell.criar || 0,
-          controlar: editingSpell.controlar || 0,
-          entender: editingSpell.entender || 0,
-          caminhosValores: editingSpell.caminhosValores || {}
+          ...formValues,
+          caminhosValores: cleanCaminhos,
+          forma: spellForma
         };
         spellsList.push(newSpell);
       }
@@ -2140,7 +2112,8 @@ export default function CharacterEditorView({
         criar: 0,
         controlar: 0,
         entender: 0,
-        caminhosValores: {}
+        caminhosValores: {},
+        forma: isFeiticeiro ? undefined : 'criar'
       });
     } else {
       // Editing existing spell
@@ -2178,6 +2151,21 @@ export default function CharacterEditorView({
         editSS = parsed.ss;
       }
       
+      // D6: magias antigas sem Forma marcada ficam com a Forma de maior valor (as outras são zeradas).
+      const formValues = {
+        criar: initialFields.criar || 0,
+        controlar: initialFields.controlar || 0,
+        entender: initialFields.entender || 0,
+      };
+      let forma: MagicForm | undefined = spell.forma;
+      if (isFeiticeiro) {
+        forma = undefined;
+        formValues.criar = 0; formValues.controlar = 0; formValues.entender = 0;
+      } else if (!forma) {
+        forma = MAGIC_FORMS.reduce<MagicForm>((best, f) => (formValues[f] > formValues[best] ? f : best), 'criar');
+        MAGIC_FORMS.forEach(f => { if (f !== forma) formValues[f] = 0; });
+      }
+
       setEditingSpell({
         ...spell,
         cost: editCost,
@@ -2185,10 +2173,9 @@ export default function CharacterEditorView({
         durationHH: editHH,
         durationMM: editMM,
         durationSS: editSS,
-        criar: initialFields.criar || 0,
-        controlar: initialFields.controlar || 0,
-        entender: initialFields.entender || 0,
-        caminhosValores: initialFields.caminhosValores || {}
+        ...formValues,
+        caminhosValores: initialFields.caminhosValores || {},
+        forma
       });
     }
   };
@@ -3218,25 +3205,44 @@ export default function CharacterEditorView({
   const isLevelLocked = !isNew && isLocked;
 
   const handleCampaignChange = async (campaignIdStr: string) => {
-    if (userRole === 'dm') return; // DM cannot change character campaign
+    if (userRole === 'dm' || isUpdatingCampaign) return; // DM cannot change character campaign
     const val = campaignIdStr ? campaignIdStr : undefined;
     const previousCampaignId = editedChar.campaignId;
-    
+    const wasEntryPending = isEntryPending;
+
     setEditedChar((prev) => ({
       ...prev,
       campaignId: val,
     }));
 
     if (characterId) {
+      setIsUpdatingCampaign(true);
       try {
-        await updateCharacterCampaign(characterId, val || null);
-        toast.success(val ? 'Personagem vinculado à campanha com sucesso!' : 'Personagem desvinculado da campanha.');
+        const updated = await updateCharacterCampaign(characterId, val || null);
+        setOriginalChar(updated);
+        setEditedChar(normalizeCharacter(updated));
+        if (updated.isPendingDMReview || updated.isCampaignEntryPending) {
+          setIsLocked(true);
+        }
+        if (!val) {
+          toast.success(
+            wasEntryPending
+              ? 'Pedido de entrada na campanha cancelado. A ficha está livre para edição.'
+              : 'Personagem desvinculado da campanha.'
+          );
+        } else if (updated.isCampaignEntryPending) {
+          toast.info('Solicitação de entrada enviada para aprovação do Mestre.');
+        } else {
+          toast.success('Personagem vinculado à campanha com sucesso!');
+        }
       } catch (err: any) {
         setEditedChar((prev) => ({
           ...prev,
           campaignId: previousCampaignId,
         }));
         showApiErrorToast(err);
+      } finally {
+        setIsUpdatingCampaign(false);
       }
     }
   };
@@ -3399,8 +3405,6 @@ export default function CharacterEditorView({
   let extraAprimoramentos = 0;
   let extraPericias = 0;
   let extraPvBonus = 0;
-  let extraPmBonus = 0;
-  let extraFocusBonus = 0;
 
   if (rulesToUse) {
     for (let i = 2; i <= currentL; i++) {
@@ -3413,8 +3417,6 @@ export default function CharacterEditorView({
           : ((Number(levelData.pericias_mundanas) || 0) + (Number(levelData.pericias_misticas) || 0));
         extraPericias += levelPericias;
         extraPvBonus += Number(levelData.pv_bonus) || 0;
-        extraPmBonus += Number(levelData.pontos_magia) || 0;
-        extraFocusBonus += Number(levelData.focus) || 0;
       }
     }
   }
@@ -3863,7 +3865,7 @@ export default function CharacterEditorView({
         if (!finalChar.id) {
           finalChar.id = `char-${Date.now()}`;
         } else if (!isNew) {
-          finalChar.isPendingDMReview = true;
+          finalChar.isPendingDMReview = !isFreeEditMode;
         }
         const conPts = Number(finalChar.attributes?.con?.pontosGastos) || 0;
         const forPts = Number(finalChar.attributes?.for?.pontosGastos) || 0;
@@ -3879,7 +3881,13 @@ export default function CharacterEditorView({
         onSave(finalChar);
         setIsLocked(true);
         setSaveStatus('idle');
-        toast.success('Crônica de alma selada com sucesso !');
+        toast.success(
+          !isNew && !isFreeEditMode
+            ? 'Alterações enviadas para análise do Mestre!'
+            : isNew && !isFreeEditMode
+              ? 'Ficha criada e enviada para aprovação de entrada na campanha!'
+              : 'Ficha salva com sucesso!'
+        );
       }, 1000); // 1s success visualization
     }, 1200); // At least 1 second loading (1.2s)
   };
@@ -3888,7 +3896,13 @@ export default function CharacterEditorView({
   useEffect(() => {
     if (characterId) {
       const match = characters.find((c) => c.id === characterId);
-      const isReviewStatusChanged = !!(match && originalChar && (originalChar.isPendingDMReview !== match.isPendingDMReview));
+      const isReviewStatusChanged = !!(
+        match &&
+        originalChar &&
+        (originalChar.isPendingDMReview !== match.isPendingDMReview ||
+          Boolean(originalChar.isCampaignEntryPending) !== Boolean(match.isCampaignEntryPending) ||
+          (originalChar.campaignId ?? null) !== (match.campaignId ?? null))
+      );
       const isLevelChanged = !!(match && originalChar && (Number(match.level) || 1) !== (Number(originalChar.level) || 1));
       
       if (characterId !== loadedCharacterIdRef.current || isReviewStatusChanged || isLevelChanged) {
@@ -3949,6 +3963,7 @@ export default function CharacterEditorView({
         if (match) {
           loadedCharacterIdRef.current = characterId;
           setOriginalChar(match);
+          persistedLiveStatsRef.current = extractLiveStats(match);
           
           // Decide what to load into editedChar
           let sourceChar = match;
@@ -3969,6 +3984,7 @@ export default function CharacterEditorView({
                 campaignId: match.campaignId,
                 userId: match.userId,
                 isPendingDMReview: true,
+                isCampaignEntryPending: Boolean(match.isCampaignEntryPending),
                 pendingChanges: match.pendingChanges,
               };
             }
@@ -4168,7 +4184,7 @@ export default function CharacterEditorView({
           updatedAttributes[k] = targetRow;
         }
 
-        let updatedAprimoramentosPositivos = [...prev.aprimoramentosPositivos];
+        let updatedAprimoramentosPositivos = [...(prev.aprimoramentosPositivos || [])].filter(s => s && s.trim());
         const raceAprimoramentos = newRaceObj?.aprimoramentos || [];
         
         const prevRaceObj = Object.values(racasData as Record<string, any>).find(r => 
@@ -4186,17 +4202,8 @@ export default function CharacterEditorView({
 
         for (const newEnh of raceAprimoramentos) {
           if (!updatedAprimoramentosPositivos.includes(newEnh)) {
-            const emptyIdx = updatedAprimoramentosPositivos.findIndex(s => s === "");
-            if (emptyIdx !== -1) {
-              updatedAprimoramentosPositivos[emptyIdx] = newEnh;
-            } else {
-              updatedAprimoramentosPositivos.push(newEnh);
-            }
+            updatedAprimoramentosPositivos.push(newEnh);
           }
-        }
-
-        while (updatedAprimoramentosPositivos.length < 5) {
-          updatedAprimoramentosPositivos.push("");
         }
 
         let updatedSkills = [...(prev.skills || [])];
@@ -4553,28 +4560,92 @@ export default function CharacterEditorView({
     });
   };
 
+  const persistLiveStatField = async (
+    fieldKey: keyof CharacterLiveStatsPayload,
+    newValue: number,
+    rollback: (prevVal: number) => void
+  ) => {
+    if (!characterId || !canFreeEditLiveStats) return;
+    const currentPersisted = persistedLiveStatsRef.current ?? extractLiveStats(originalChar ?? editedChar);
+    const prevValue = currentPersisted[fieldKey] ?? 0;
+    if (newValue === prevValue) return;
+
+    persistedLiveStatsRef.current = { ...currentPersisted, [fieldKey]: newValue };
+    try {
+      const updated = await updateCharacterLiveStats(characterId, { [fieldKey]: newValue });
+      persistedLiveStatsRef.current = extractLiveStats(updated);
+      setOriginalChar(updated);
+    } catch (err) {
+      persistedLiveStatsRef.current = { ...currentPersisted, [fieldKey]: prevValue };
+      rollback(prevValue);
+      showApiErrorToast(err);
+    }
+  };
+
   const handleStatusBlur = (statusKey: keyof Character['statusPoints'], field: string) => {
+    const rawCurrent = editedChar.statusPoints?.[statusKey]?.[field as keyof StatPoint];
+    const parsed = Math.round(Number(String(rawCurrent ?? '').trim()));
+    const normalizedValue = !isNaN(parsed) ? Math.max(0, parsed) : 0;
+
     setEditedChar((prev) => {
       const normalized = normalizeCharacter(prev);
       if (field === 'estadoMental') return normalized;
-      const currentVal = normalized.statusPoints?.[statusKey]?.[field as keyof StatPoint];
-      const strVal = String(currentVal ?? '').trim();
-      let finalValue = 0;
-      const numVal = Math.round(Number(strVal));
-      if (!isNaN(numVal)) {
-        finalValue = Math.max(0, numVal);
-      }
       return {
         ...normalized,
         statusPoints: {
           ...normalized.statusPoints,
           [statusKey]: {
             ...(normalized.statusPoints?.[statusKey] || {}),
-            [field]: finalValue,
+            [field]: normalizedValue,
           },
         },
       };
     });
+
+    const liveFieldMap: Record<string, keyof CharacterLiveStatsPayload> = {
+      'vida.danoSofrido': 'vidaDanoSofrido',
+      'psi.esforcoMental': 'sanidadeGasto',
+      'heroicos.danoSofrido': 'heroismoGasto',
+      'magia.magiaExaurida': 'magiaGasto',
+      'fe.feExaurida': 'feGasto',
+    };
+    const liveKey = liveFieldMap[`${statusKey}.${field}`];
+    if (liveKey) {
+      void persistLiveStatField(liveKey, normalizedValue, (prevVal) => {
+        setEditedChar((prev) => {
+          const normalized = normalizeCharacter(prev);
+          return {
+            ...normalized,
+            statusPoints: {
+              ...normalized.statusPoints,
+              [statusKey]: {
+                ...(normalized.statusPoints?.[statusKey] || {}),
+                [field]: prevVal,
+              },
+            },
+          };
+        });
+      });
+    }
+  };
+
+  const handleDescricaoEfeitosBlur = async () => {
+    if (!characterId || !canFreeEditLiveStats) return;
+    const newValue = String(editedChar.descricaoEfeitos ?? '');
+    const currentPersisted = persistedLiveStatsRef.current ?? extractLiveStats(originalChar ?? editedChar);
+    const prevValue = currentPersisted.descricaoEfeitos ?? '';
+    if (newValue === prevValue) return;
+
+    persistedLiveStatsRef.current = { ...currentPersisted, descricaoEfeitos: newValue };
+    try {
+      const updated = await updateCharacterLiveStats(characterId, { descricaoEfeitos: newValue });
+      persistedLiveStatsRef.current = extractLiveStats(updated);
+      setOriginalChar(updated);
+    } catch (err) {
+      persistedLiveStatsRef.current = { ...currentPersisted, descricaoEfeitos: prevValue };
+      setEditedChar((prev) => ({ ...prev, descricaoEfeitos: prevValue }));
+      showApiErrorToast(err);
+    }
   };
 
   // Handler for protections
@@ -4649,31 +4720,77 @@ export default function CharacterEditorView({
     toast.success(`Adicionado ${item.nome} ao inventário.`);
   };
 
+  const normalizeArmorSlot = (raw: string): string => {
+    const normalized = raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase();
+    if (normalized.includes('escudo')) return 'escudo';
+    if (normalized.includes('cabeca') || normalized.includes('elmo') || normalized.includes('capacete')) return 'cabeca';
+    if (normalized.includes('base')) return 'base';
+    if (normalized.includes('corpo') || normalized.includes('torso')) return 'torso';
+    return normalized;
+  };
+
   const getItemSlot = (item: any) => {
-    if (item.slot) return item.slot;
+    if (item.slot) return normalizeArmorSlot(String(item.slot));
     
     // Fallback lookup in armadurasCatalog
     const found = armadurasCatalog.find((c) => c.nome === item.nome);
-    if (found && found.slot) return found.slot;
+    if (found && found.slot) return normalizeArmorSlot(String(found.slot));
 
     // Fallback heuristic based on names
-    const nomeLower = (item.nome || "").toLowerCase();
+    const nomeLower = String(item.nome || "")
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
     if (nomeLower.includes("escudo") || nomeLower.includes("broquel")) return "escudo";
     if (nomeLower.includes("elmo") || nomeLower.includes("capacete")) return "cabeca";
-    if (nomeLower.includes("laudel") || nomeLower.includes("acolchoada") || nomeLower.includes("camisão") || nomeLower.includes("tecido")) return "base";
+    if (nomeLower.includes("laudel") || nomeLower.includes("acolchoada") || nomeLower.includes("camisao") || nomeLower.includes("tecido")) return "base";
     return "torso";
   };
 
+  const isBackpackItem = (item: any): boolean => {
+    if (item === null || item === undefined) return false;
+    if (typeof item === 'string') return item.trim() !== '';
+    if (typeof item === 'object') {
+      if (item.forcarEmItens) return true;
+      const cat = String(item.categoria ?? '').trim().toLowerCase();
+      return cat !== 'armas' && cat !== 'arma' && cat !== 'armadura' && cat !== 'escudo';
+    }
+    return false;
+  };
+
+  const backpackSyncQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const persistBackpackItems = (nextItems: any[], prevItems: any[]) => {
+    if (!characterId || !canFreeEditLiveStats) return;
+    const backpackItems = nextItems.filter(isBackpackItem);
+    backpackSyncQueueRef.current = backpackSyncQueueRef.current
+      .catch(() => undefined)
+      .then(async () => {
+        try {
+          const updated = await updateCharacterLiveStats(characterId, { backpackItems });
+          setOriginalChar(updated);
+        } catch (err) {
+          setEditedChar((prev) => ({ ...prev, items: prevItems }));
+          showApiErrorToast(err);
+        }
+      });
+  };
+
   const handleToggleEquipArmor = (id: string) => {
-    let validationFailed = false;
-    let errorMessage = "";
+    const prevArmors = editedChar.armors ? [...editedChar.armors] : [];
+    const targetItem = prevArmors.find((arm) => arm.id === id);
+    if (!targetItem) return;
+
+    const nextEquippedState = !targetItem.isEquipped;
 
     setEditedChar((prev) => {
       const currentArmors = prev.armors || [];
-      const targetItem = currentArmors.find((arm) => arm.id === id);
-      if (!targetItem) return prev;
-
-      const nextEquippedState = !targetItem.isEquipped;
+      const currentTarget = currentArmors.find((arm) => arm.id === id);
+      if (!currentTarget) return prev;
 
       const armors = currentArmors.map((arm) => {
         if (arm.id === id) {
@@ -4688,7 +4805,7 @@ export default function CharacterEditorView({
           // Regra de Slots Corporais do Personagem:
           // O personagem só pode equipar um item por tipo de slot simultaneamente.
           // E ao tentar equipar um item com o mesmo slot já ocupado, desequipa o item anterior automaticamente.
-          const targetSlot = getItemSlot(targetItem);
+          const targetSlot = getItemSlot(currentTarget);
           const currentSlot = getItemSlot(arm);
 
           if (targetSlot && targetSlot === currentSlot) {
@@ -4705,8 +4822,19 @@ export default function CharacterEditorView({
       };
     });
 
-    if (validationFailed && errorMessage) {
-      toast.error(errorMessage);
+    const isPersistedArmor = Boolean(originalChar?.armors?.some((arm) => arm.id === id));
+    if (characterId && canFreeEditLiveStats && isPersistedArmor) {
+      void (async () => {
+        try {
+          const updated = await updateCharacterLiveStats(characterId, {
+            armorEquipToggle: { armorId: id, equipped: nextEquippedState },
+          });
+          setOriginalChar(updated);
+        } catch (err) {
+          setEditedChar((prev) => ({ ...prev, armors: prevArmors }));
+          showApiErrorToast(err);
+        }
+      })();
     }
   };
 
@@ -4827,6 +4955,9 @@ export default function CharacterEditorView({
       id: itemObj.id || "item_" + Date.now() + "_" + Math.random().toString(36).substring(2, 9)
     };
 
+    const prevItems = editedChar.items ? [...editedChar.items] : [];
+    const nextItems = [...prevItems.filter(i => i !== ""), itemWithId];
+
     setEditedChar((prev) => {
       const items = prev.items ? [...prev.items] : [];
       const cleanItems = items.filter(i => i !== "");
@@ -4836,6 +4967,11 @@ export default function CharacterEditorView({
         items: cleanItems
       };
     });
+
+    if (isBackpackItem(itemWithId)) {
+      void persistBackpackItems(nextItems, prevItems);
+    }
+
     triggerItemAddedFeedback(itemObj.item);
     // If we already showed a warning toast, let's not override it immediately with success, or just let them show sequentially
     // Let's check if we showed the error toast, if so don't overwrite it immediately, but still do the feedback
@@ -4851,6 +4987,10 @@ export default function CharacterEditorView({
   };
 
   const handleRemoveGeneralItem = (indexToRemove: number) => {
+    const prevItems = editedChar.items ? [...editedChar.items] : [];
+    const removedItem = prevItems[indexToRemove];
+    const nextItems = prevItems.filter((_, idx) => idx !== indexToRemove);
+
     setEditedChar((prev) => {
       const items = prev.items ? [...prev.items] : [];
       const newItems = items.filter((_, idx) => idx !== indexToRemove);
@@ -4859,6 +4999,11 @@ export default function CharacterEditorView({
         items: newItems
       };
     });
+
+    if (isBackpackItem(removedItem)) {
+      void persistBackpackItems(nextItems, prevItems);
+    }
+
     toast.success("Item removido.");
   };
 
@@ -5487,20 +5632,31 @@ export default function CharacterEditorView({
   };
 
   const handleTreasureBlur = (key: 'ouro' | 'prata' | 'bronze') => {
-    setEditedChar((prev) => {
-      const currentVal = prev.treasure[key];
-      let finalValue = 0;
-      const numVal = Math.round(Number(currentVal));
-      if (!isNaN(numVal)) {
-        finalValue = Math.max(0, numVal);
-      }
-      return {
+    const rawCurrent = editedChar.treasure?.[key];
+    const parsed = Math.round(Number(rawCurrent));
+    const normalizedValue = !isNaN(parsed) ? Math.max(0, parsed) : 0;
+
+    setEditedChar((prev) => ({
+      ...prev,
+      treasure: {
+        ...prev.treasure,
+        [key]: normalizedValue,
+      },
+    }));
+
+    const liveKeyMap: Record<'ouro' | 'prata' | 'bronze', keyof CharacterLiveStatsPayload> = {
+      ouro: 'treasureOuro',
+      prata: 'treasurePrata',
+      bronze: 'treasureBronze',
+    };
+    void persistLiveStatField(liveKeyMap[key], normalizedValue, (prevVal) => {
+      setEditedChar((prev) => ({
         ...prev,
         treasure: {
           ...prev.treasure,
-          [key]: finalValue,
+          [key]: prevVal,
         },
-      };
+      }));
     });
   };
 
@@ -5532,29 +5688,24 @@ export default function CharacterEditorView({
   const willPts = Number(editedChar.attributes?.will?.pontosGastos) || 0;
   const calculatedSanidade = 100 + willPts;
 
-  const isMagicCharacter = (() => {
-    const MAGIC_CLASSES = ['mago', 'feiticeiro', 'bardo', 'clérigo', 'clerigo', 'druida', 'paladino', 'bruxo'];
-    const classLower = (editedChar.classKit || '').toLowerCase().trim();
-    if (MAGIC_CLASSES.includes(classLower)) {
-      return true;
-    }
-    const PREDEFINED_CLASSES = [
-      'bárbaro', 'barbaro', 'bardo', 'clérigo', 'clerigo', 'druida', 'feiticeiro', 'guerreiro', 'lutador / arqueiro', 'ladino', 'mago', 'bruxo', 'monge', 'paladino', 'ranger'
-    ];
-    const isPredefined = PREDEFINED_CLASSES.includes(classLower);
-    if (!isPredefined || classLower === 'outro') {
-      return !!editedChar.isMagic;
-    }
-    return false;
-  })();
+  // Perfil mágico (decisões §3 e D2): vem dos aprimoramentos, não da classe.
+  // A classe só injeta o aprimoramento (efeito "Inject default enhancements" abaixo).
+  const poderesMagicosLevel = parseEnhancementLevel(cleanAprimoramentosPositivos, PODERES_MAGICOS);
+  const pontosFeLevel = parseEnhancementLevel(cleanAprimoramentosPositivos, PONTOS_DE_FE);
+  const magicProfile = getMagicProfile({ poderesMagicosLevel, pontosFeLevel });
+  const isMagicCharacter = magicProfile !== 'nenhum';
+  const isArcane = magicProfile === 'arcano';
+  const isDivine = magicProfile === 'divino';
+  const isFeiticeiro = ['feiticeiro', 'feiticeira'].includes((editedChar.classKit || '').toLowerCase().trim());
 
   // Initialize focus allocation temporary states when Grimório is opened
   useEffect(() => {
     if (isGrimorioModalOpen && isMagicCharacter) {
       const alloc = editedChar.focusAllocation || { criar: 0, controlar: 0, entender: 0, caminhoNome: 'Luz', caminhoValor: 0 };
-      setTempFocusCriar(Number(alloc.criar) || 0);
-      setTempFocusControlar(Number(alloc.controlar) || 0);
-      setTempFocusEntender(Number(alloc.entender) || 0);
+      // Feiticeiro não usa Formas (Cap. 5, L127): zera qualquer valor antigo.
+      setTempFocusCriar(isFeiticeiro ? 0 : Number(alloc.criar) || 0);
+      setTempFocusControlar(isFeiticeiro ? 0 : Number(alloc.controlar) || 0);
+      setTempFocusEntender(isFeiticeiro ? 0 : Number(alloc.entender) || 0);
       setTempFocusCaminhoNome(alloc.caminhoNome || 'Luz');
       setTempFocusCaminhoValor(Number(alloc.caminhoValor) || 0);
       
@@ -5566,63 +5717,36 @@ export default function CharacterEditorView({
     }
   }, [isGrimorioModalOpen, isMagicCharacter]);
 
-  // Find current level of Poderes Mágicos
-  const poderesMagicosLevel = (() => {
-    for (const item of cleanAprimoramentosPositivos) {
-      if (item.toLowerCase().includes('poderes mágicos') || item.toLowerCase().includes('poderes magicos')) {
-        const match = item.match(/(?:Nível|Nivel)\s*(\d+)/i);
-        if (match) return parseInt(match[1], 10);
-        return 1;
-      }
-    }
-    return 0;
-  })();
-
-  // Find current level of Pontos de Fé
-  const pontosFeLevel = (() => {
-    for (const item of cleanAprimoramentosPositivos) {
-      if (item.toLowerCase().includes('pontos de fé') || item.toLowerCase().includes('pontos de fe')) {
-        const match = item.match(/(?:Nível|Nivel)\s*(\d+)/i);
-        if (match) return parseInt(match[1], 10);
-        return 1;
-      }
-    }
-    return 0;
-  })();
-
-  // Calculate bonuses
-  let poderesMagicosFocusBonus = 0;
-  let pmBonus = 0;
-  if (poderesMagicosLevel === 1) { poderesMagicosFocusBonus = 2; pmBonus = 1; }
-  else if (poderesMagicosLevel === 2) { poderesMagicosFocusBonus = 3; pmBonus = 2; }
-  else if (poderesMagicosLevel === 3) { poderesMagicosFocusBonus = 5; pmBonus = 3; }
-  else if (poderesMagicosLevel === 4) { poderesMagicosFocusBonus = 7; pmBonus = 5; }
-  else if (poderesMagicosLevel === 5) { poderesMagicosFocusBonus = 9; pmBonus = 7; }
-
-  let pontosFeFocusBonus = 0;
-  if (pontosFeLevel === 1) { pontosFeFocusBonus = 1; }
-  else if (pontosFeLevel === 2) { pontosFeFocusBonus = 2; }
-  else if (pontosFeLevel === 3) { pontosFeFocusBonus = 3; }
-  else if (pontosFeLevel === 4) { pontosFeFocusBonus = 5; }
-  else if (pontosFeLevel === 5) { pontosFeFocusBonus = 7; }
-
-  const baseFocusPoints = isMagicCharacter ? 1 : 0;
-  const totalFocusPoints = baseFocusPoints + poderesMagicosFocusBonus + pontosFeFocusBonus + extraFocusBonus;
+  // PM e Focus do arcano / Fé do divino (§3.3): valor do aprimoramento + 1 por nível acima do 1º.
+  const hasPoderesMagicos = isArcane;
+  const hasPontosFe = isDivine;
+  const arcaneFocusPoints = isArcane ? getArcaneFocusPoints(poderesMagicosLevel, currentL) : 0;
+  const totalFaithPoints = isDivine ? getFaithPoints(pontosFeLevel, currentL) : 0;
+  // Total disponível para a distribuição permanente do Grimório (só arcanos distribuem Focus fixo, §3.2).
+  const totalFocusPoints = arcaneFocusPoints;
+  const vitalBoxCount = 3 + (hasPoderesMagicos ? 1 : 0) + (hasPontosFe ? 1 : 0);
+  const vitalGridLgClass = vitalBoxCount >= 5 ? 'lg:grid-cols-5' : vitalBoxCount === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3';
 
   // Derived Focus Allocation variables for the submodal
   const totalPathsTempFocus = tempCaminhos.reduce((sum, c) => sum + (Number(c.valor) || 0), 0);
   const currentTotalTempFocus = tempFocusCriar + tempFocusControlar + tempFocusEntender + totalPathsTempFocus;
   const isFocusAllocationOverspent = currentTotalTempFocus > totalFocusPoints;
-  const hasAtLeastOneForm = tempFocusCriar > 0 || tempFocusControlar > 0 || tempFocusEntender > 0;
-  const hasAtLeastOnePath = tempCaminhos.some(c => (Number(c.valor) || 0) > 0);
-  const isFocusAllocationSaveDisabled = isFocusAllocationOverspent || !hasAtLeastOneForm || !hasAtLeastOnePath;
+  // D6: basta 1 Caminho (Forma 0 é válida). Limites, Feiticeiro e Caminhos oficiais vêm do módulo de regras.
+  const focusAllocationErrors = validateFocusAllocation(
+    { criar: tempFocusCriar, controlar: tempFocusControlar, entender: tempFocusEntender, caminhos: tempCaminhos },
+    { total: totalFocusPoints, isFeiticeiro }
+  );
+  const isFocusAllocationSaveDisabled = focusAllocationErrors.length > 0;
 
   const savedAlloc = editedChar.focusAllocation;
   const savedTotalForms = (Number(savedAlloc?.criar) || 0) + (Number(savedAlloc?.controlar) || 0) + (Number(savedAlloc?.entender) || 0);
   const savedCaminhos = savedAlloc?.caminhos || [];
   const savedTotalPaths = savedCaminhos.reduce((sum, c) => sum + (Number(c.valor) || 0), 0);
   const totalSavedFocus = savedTotalForms + savedTotalPaths;
-  const isSavedAllocationValid = totalSavedFocus > 0 && totalSavedFocus <= totalFocusPoints && savedTotalForms > 0 && savedTotalPaths > 0;
+  const isSavedAllocationValid = totalSavedFocus > 0 && savedTotalPaths > 0 && validateFocusAllocation(
+    { criar: savedAlloc?.criar, controlar: savedAlloc?.controlar, entender: savedAlloc?.entender, caminhos: savedCaminhos },
+    { total: totalFocusPoints, isFeiticeiro }
+  ).length === 0;
 
   useEffect(() => {
     if (isGrimorioModalOpen) {
@@ -5630,18 +5754,121 @@ export default function CharacterEditorView({
     }
   }, [isGrimorioModalOpen, isSavedAllocationValid]);
 
-  const intVal = Number(editedChar.attributes?.int?.valorAmpliado ?? 0) || 0;
-  const willVal = Number(editedChar.attributes?.will?.valorAmpliado ?? 0) || 0;
-  const perVal = Number(editedChar.attributes?.per?.valorAmpliado ?? 0) || 0;
-  const calculatedMP = isMagicCharacter ? (intVal + willVal + perVal + pmBonus + extraPmBonus) : 0;
+  // --- Editor de magia (Fases 4 e 5 do plano de magia) ---
+  const isPotencializarMagia = hasPotencializarMagia(editedChar.aprimoramentosPositivos);
+  // Arcano escreve magias depois de salvar a distribuição; divino usa a Fé flexível (§3.2), sem distribuição.
+  const canWriteSpells = isDivine ? totalFaithPoints > 0 : isSavedAllocationValid;
+
+  // Magias antigas sem os campos granulares: lê a string de Focus.
+  const getSpellRuleFields = (spell: Partial<Spell>): Partial<Spell> => {
+    if (spell.criar === undefined && spell.controlar === undefined && spell.entender === undefined && !spell.caminhosValores) {
+      const parsed = parseFocusString(spell.focus || '');
+      return { ...spell, criar: parsed.criar, controlar: parsed.controlar, entender: parsed.entender, caminhosValores: parsed.caminhos };
+    }
+    return spell;
+  };
+  // Custo sugerido sem Potencializar (D7): arcano pela faixa de Focus (Cap. 9, L60); divino = Fé alocada 1:1.
+  const getSuggestedSpellBaseCost = (spell: Partial<Spell>): number => {
+    const fields = getSpellRuleFields(spell);
+    return isDivine ? getAllocatedPoints(fields) : getBaseSpellCost(getRitualFocus(fields, { isFeiticeiro }));
+  };
+  const getSpellCostRuleMessage = (spell: Partial<Spell>, suggested: number): string => {
+    const unit = isDivine ? 'de Fé' : 'PM';
+    const potSuffix = isPotencializarMagia
+      ? ` Com Potencializar Magia: ${applyPotencializar(suggested, true)} ${unit}.`
+      : '';
+    return isDivine
+      ? `Pela regra, a ativação custa ${suggested} de Fé (1 por ponto alocado).${potSuffix}`
+      : `Pela regra, Focus ${getRitualFocus(getSpellRuleFields(spell), { isFeiticeiro })} custa ${suggested} PM.${potSuffix}`;
+  };
+
+  const editingRitualFocus = editingSpell ? getRitualFocus(editingSpell, { isFeiticeiro }) : 0;
+  const editingAllocatedPoints = editingSpell ? getAllocatedPoints(editingSpell) : 0;
+  const editingSuggestedBaseCost = editingSpell ? getSuggestedSpellBaseCost(editingSpell) : 0;
+  const faithRemainingForSpell = totalFaithPoints - editingAllocatedPoints;
+  const editingCostKey = isDivine ? editingAllocatedPoints : editingRitualFocus;
+  const isEditingSpellOpen = editingSpell !== null;
+  const lastSpellCostKeyRef = useRef<number | null>(null);
+
+  // D7: preenche o custo sugerido sempre que o Focus (ou a Fé alocada) muda. Ao abrir uma magia,
+  // mantém o custo digitado antes; o jogador pode alterar o valor e recebe um aviso se divergir.
+  useEffect(() => {
+    if (!isEditingSpellOpen) {
+      lastSpellCostKeyRef.current = null;
+      return;
+    }
+    const prevKey = lastSpellCostKeyRef.current;
+    lastSpellCostKeyRef.current = editingCostKey;
+    if (prevKey === null && String(editingSpell?.cost ?? '').trim() !== '') return;
+    if (prevKey !== null && prevKey === editingCostKey) return;
+    const suggested = editingSuggestedBaseCost > 0 ? String(editingSuggestedBaseCost) : '';
+    setEditingSpell(prev => (prev && (prev.cost ?? '') !== suggested ? { ...prev, cost: suggested } : prev));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEditingSpellOpen, editingCostKey]);
+
+  // Teto de cada Forma na magia: arcano pelo que distribuiu; divino pelo máximo geral (a Fé total limita a soma).
+  const getSpellFormMax = (form: MagicForm): number =>
+    isDivine ? FORM_MAX : Math.min(FORM_MAX, Number(editedChar.focusAllocation?.[form]) || 0);
+
+  const spellPathRows: { nome: string; max: number }[] = (() => {
+    let rows: { nome: string; max: number }[];
+    if (isDivine) {
+      rows = Object.keys(editingSpell?.caminhosValores || {}).map(nome => ({ nome, max: PATH_MAX }));
+    } else {
+      const alloc = editedChar.focusAllocation;
+      const list = alloc?.caminhos && alloc.caminhos.length > 0
+        ? alloc.caminhos
+        : [{ nome: alloc?.caminhoNome || 'Luz', valor: alloc?.caminhoValor || 0 }];
+      rows = list.map(c => ({ nome: c.nome, max: Math.min(PATH_MAX, Number(c.valor) || 0) }));
+    }
+    // Caminhos já usados pela magia, mas fora da lista (dados antigos): aparecem só para poderem ser zerados.
+    Object.entries(editingSpell?.caminhosValores || {}).forEach(([nome, valor]) => {
+      if ((Number(valor) || 0) > 0 && !rows.some(r => r.nome === nome)) rows.push({ nome, max: 0 });
+    });
+    return rows;
+  })();
+
+  // D6: troca a Forma marcada levando o valor junto (limitado ao teto da nova Forma).
+  const selectSpellForm = (form: MagicForm) => {
+    setEditingSpell(prev => {
+      if (!prev) return prev;
+      const current = prev.forma ? Number(prev[prev.forma]) || 0 : 0;
+      return { ...prev, criar: 0, controlar: 0, entender: 0, [form]: Math.min(current, getSpellFormMax(form)), forma: form };
+    });
+  };
+
+  const renderSpellStepper = (value: number, onDec: () => void, onInc: () => void, canInc: boolean, incTitle?: string) => (
+    <div className="flex items-center gap-2 shrink-0">
+      <button
+        type="button"
+        disabled={value <= 0}
+        onClick={onDec}
+        className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        -
+      </button>
+      <span className="font-mono text-sm font-bold w-6 text-center">{value}</span>
+      <button
+        type="button"
+        disabled={!canInc}
+        title={!canInc ? incTitle : undefined}
+        onClick={onInc}
+        className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary disabled:opacity-40 disabled:cursor-not-allowed"
+      >
+        +
+      </button>
+    </div>
+  );
+
+  // PM vêm só de Poderes Mágicos + nível (sem atributos, item 1 da §0). Feiticeiro dobra só o aprimoramento.
+  const calculatedMP = isArcane ? getArcaneMagicPoints(poderesMagicosLevel, currentL, { isFeiticeiro }) : 0;
 
   // Sync calculated MP and Focus points back to character statusPoints
+  // Sem aprimoramento mágico, calculatedMP e totalFaithPoints valem 0: zera valores antigos em vez de mantê-los.
   useEffect(() => {
-    if (!isMagicCharacter) return;
-    
-    const needsUpdate = 
-      Number(editedChar.statusPoints?.magia?.valorFinal ?? 0) !== calculatedMP || 
-      Number(editedChar.statusPoints?.fe?.valorFinal ?? 0) !== totalFocusPoints;
+    const needsUpdate =
+      Number(editedChar.statusPoints?.magia?.valorFinal ?? 0) !== calculatedMP ||
+      Number(editedChar.statusPoints?.fe?.valorFinal ?? 0) !== totalFaithPoints;
 
     if (needsUpdate) {
       setEditedChar(prev => {
@@ -5656,27 +5883,28 @@ export default function CharacterEditorView({
             },
             fe: {
               ...normalized.statusPoints.fe,
-              valorFinal: totalFocusPoints
+              valorFinal: totalFaithPoints
             }
           }
         };
       });
     }
-  }, [isMagicCharacter, calculatedMP, totalFocusPoints, editedChar.statusPoints?.magia?.valorFinal, editedChar.statusPoints?.fe?.valorFinal]);
+  }, [calculatedMP, totalFaithPoints, editedChar.statusPoints?.magia?.valorFinal, editedChar.statusPoints?.fe?.valorFinal]);
 
   // Inject default enhancements based on class selection
   useEffect(() => {
     if (isLocked) return; // Only when editing is unlocked or creating a new character
     
     const classLower = (editedChar.classKit || '').toLowerCase().trim();
-    const isMagoFeiticeiroBruxoBardoDruida = ['mago', 'feiticeiro', 'bruxo', 'bardo', 'druida'].includes(classLower);
-    const isPaladinoClerigo = ['paladino', 'clérigo', 'clerigo'].includes(classLower);
+    // Arcanos recebem Poderes Mágicos; divinos (inclusive Druida, item 12 da §0) recebem Pontos de Fé.
+    const isArcaneClass = ['mago', 'feiticeiro', 'bruxo', 'bardo'].includes(classLower);
+    const isDivineClass = ['paladino', 'clérigo', 'clerigo', 'druida'].includes(classLower);
 
     setEditedChar(prev => {
       let updatedPositives = [...(prev.aprimoramentosPositivos || [])].filter(s => s && s.trim());
       let changed = false;
 
-      if (isMagoFeiticeiroBruxoBardoDruida) {
+      if (isArcaneClass) {
         const hasPoderes = updatedPositives.some(s => s.toLowerCase().includes('poderes mágicos') || s.toLowerCase().includes('poderes magicos'));
         if (!hasPoderes) {
           // Remove Pontos de Fé to avoid conflict
@@ -5684,7 +5912,7 @@ export default function CharacterEditorView({
           updatedPositives.push("Poderes Mágicos Nível 1");
           changed = true;
         }
-      } else if (isPaladinoClerigo) {
+      } else if (isDivineClass) {
         const hasPontosFe = updatedPositives.some(s => s.toLowerCase().includes('pontos de fé') || s.toLowerCase().includes('pontos de fe'));
         if (!hasPontosFe) {
           // Remove Poderes Mágicos to avoid conflict
@@ -5714,7 +5942,7 @@ export default function CharacterEditorView({
   return (
     <div className="space-y-8 pb-32 max-w-7xl mx-auto px-1">
 
-      {(editedChar.isPendingDMReview || characters.find((c) => c.id === characterId)?.isPendingDMReview) && userRole === 'dm' && (
+      {isPendingReview && userRole === 'dm' && (
         <div className={`transition-all duration-300 p-4 text-left flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl border ${
           fichaAnimStatus === 'approving'
             ? 'bg-[#1b4332] border-[#52b788]'
@@ -5733,23 +5961,33 @@ export default function CharacterEditorView({
               {fichaAnimStatus === 'approving' ? (
                 <>
                   <span className="material-symbols-outlined text-green-400">check_circle</span>
-                  Alterações Aprovadas
+                  {isEntryPending ? 'Entrada Aprovada' : 'Alterações Aprovadas'}
                 </>
               ) : fichaAnimStatus === 'rejecting' ? (
                 <>
                   <span className="material-symbols-outlined text-red-400">cancel</span>
-                  Alterações Reprovadas
+                  {isEntryPending ? 'Entrada Recusada' : 'Alterações Reprovadas'}
                 </>
               ) : (
                 <>
-                  <span className="material-symbols-outlined text-secondary animate-pulse">warning</span>
-                  Análise de Alterações Pendente
+                  <span className="material-symbols-outlined text-secondary animate-pulse">
+                    {isEntryPending ? 'how_to_reg' : 'warning'}
+                  </span>
+                  {isEntryPending ? 'Solicitação de Entrada na Campanha' : 'Análise de Alterações Pendente'}
                 </>
               )}
             </h4>
             {fichaAnimStatus === 'idle' && (
               <p className="text-xs font-sans text-amber-200/80 leading-relaxed">
-                O jogador enviou solicitações de alteração para esta ficha. Os campos alterados estão destacados em <span className="text-secondary font-bold underline decoration-dotted">Dourado / Amarelo</span> para facilitar sua identificação.
+                {isEntryPending ? (
+                  <>
+                    O jogador solicitou vincular esta ficha à campanha. Revise os dados antes de admiti-la; caso recuse, a ficha voltará a ficar sem campanha.
+                  </>
+                ) : (
+                  <>
+                    O jogador enviou solicitações de alteração para esta ficha. Os campos alterados estão destacados em <span className="text-secondary font-bold underline decoration-dotted">Dourado / Amarelo</span> para facilitar sua identificação.
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -5758,41 +5996,50 @@ export default function CharacterEditorView({
               type="button"
               disabled={fichaAnimStatus !== 'idle'}
               onClick={handleRejectWithAnim}
-              className={`px-4 py-2 text-xs font-sans uppercase font-bold transition-all hover:scale-[1.02] cursor-pointer disabled:opacity-30 disabled:pointer-events-none disabled:cursor-not-allowed ${
+              className={`px-4 py-2 text-xs font-sans uppercase font-bold tracking-wider transition-all hover:scale-[1.02] cursor-pointer disabled:opacity-30 disabled:pointer-events-none disabled:cursor-not-allowed ${
                 fichaAnimStatus === 'approving'
                   ? 'bg-red-950/20 border-red-500/10 text-red-500/40'
                   : 'bg-red-700 hover:bg-red-800 text-white dark:bg-red-950/80 dark:hover:bg-red-900 dark:text-red-300 border border-red-500/40 shadow-sm'
               }`}
             >
-              Rejeitar Mudanças
+              {isEntryPending ? 'Recusar Entrada' : 'Rejeitar Mudanças'}
             </button>
             <button
               type="button"
               disabled={fichaAnimStatus !== 'idle'}
               onClick={handleApproveWithAnim}
-              className={`px-4 py-2 text-xs font-sans uppercase font-bold transition-all hover:scale-[1.02] cursor-pointer disabled:opacity-30 disabled:pointer-events-none disabled:cursor-not-allowed ${
+              className={`px-4 py-2 text-xs font-sans uppercase font-bold tracking-wider transition-all hover:scale-[1.02] cursor-pointer disabled:opacity-30 disabled:pointer-events-none disabled:cursor-not-allowed ${
                 fichaAnimStatus === 'rejecting'
                   ? 'bg-green-950/20 border-green-500/10 text-green-500/40'
                   : 'bg-emerald-700 hover:bg-emerald-800 text-white dark:bg-green-950/80 dark:hover:bg-green-900 dark:text-green-300 border border-green-500/40 shadow-sm'
               }`}
             >
-              Aprovar Ficha
+              {isEntryPending ? 'Aprovar Entrada' : 'Aprovar Ficha'}
             </button>
           </div>
         </div>
       )}
 
-      {(editedChar.isPendingDMReview || characters.find((c) => c.id === characterId)?.isPendingDMReview) && userRole === 'dm' && (
+      {isPendingReview && userRole === 'dm' && (
         <div className="bg-surface-container border border-outline-variant/40 p-4 space-y-3 -mt-4">
           {pendingTicket && (
-            <div className="space-y-2">
+            <div className="space-y-3">
+              {pendingTicket.ticketType === 'ENTRY' && (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <ReviewTicketTypeBadge ticketType={pendingTicket.ticketType} />
+                    <EntryIntegrityBadge integrity={pendingTicket.entryIntegrity} />
+                  </div>
+                  <EntryIntegrityBanner integrity={pendingTicket.entryIntegrity} />
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => setIsTicketDiffOpen((open) => !open)}
                 aria-expanded={isTicketDiffOpen}
                 className="w-full flex items-center justify-center gap-2 font-sans text-micro text-primary tracking-widest font-bold uppercase cursor-pointer"
               >
-                Pedido #{pendingTicket.ticketNumber} • Alterações propostas
+                Pedido #{pendingTicket.ticketNumber} • {pendingTicket.ticketType === 'ENTRY' ? 'Resumo da ficha' : 'Alterações propostas'}
                 <span className="material-symbols-outlined text-base leading-none">
                   {isTicketDiffOpen ? 'expand_less' : 'expand_more'}
                 </span>
@@ -5813,17 +6060,33 @@ export default function CharacterEditorView({
         </div>
       )}
 
-      {(editedChar.isPendingDMReview || characters.find((c) => c.id === characterId)?.isPendingDMReview) && userRole === 'player' && (
-        <div className="relative z-[60] bg-amber-500/35 backdrop-blur-sm border border-amber-300/60 p-4 text-left flex flex-col sm:flex-row sm:items-center gap-3.5 shadow-md">
-          <span className="material-symbols-outlined text-white animate-pulse drop-shadow text-2xl shrink-0 self-start sm:self-center">pending_actions</span>
-          <div className="space-y-1">
-            <h4 className="font-serif text-sm text-white font-bold drop-shadow uppercase tracking-widest">
-              Aguardando Aprovação do Mestre
-            </h4>
-            <p className="text-xs font-sans text-white drop-shadow-sm leading-relaxed">
-              Você realizou alterações nesta ficha. Elas foram enviadas para o mestre e estão aguardando aprovação.
-            </p>
+      {isPendingReview && userRole === 'player' && (
+        <div className="relative z-[60] bg-amber-500/35 backdrop-blur-sm border border-amber-300/60 p-4 text-left flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 shadow-md">
+          <div className="flex items-start sm:items-center gap-3.5">
+            <span className="material-symbols-outlined text-white animate-pulse drop-shadow text-2xl shrink-0">
+              {isEntryPending ? 'how_to_reg' : 'pending_actions'}
+            </span>
+            <div className="space-y-1">
+              <h4 className="font-serif text-sm text-white font-bold drop-shadow uppercase tracking-widest">
+                {isEntryPending ? 'Aguardando Aprovação de Entrada na Campanha' : 'Aguardando Aprovação do Mestre'}
+              </h4>
+              <p className="text-xs font-sans text-white drop-shadow-sm leading-relaxed">
+                {isEntryPending
+                  ? 'Esta ficha foi enviada para análise inicial do Mestre antes de entrar na campanha. Enquanto aguarda, a edição fica travada, mas você pode cancelar o pedido para voltar a editá-la livremente.'
+                  : 'Você realizou alterações nesta ficha. Elas foram enviadas para o mestre e estão aguardando aprovação.'}
+              </p>
+            </div>
           </div>
+          {characterId && (
+            <button
+              type="button"
+              disabled={isUpdatingCampaign}
+              onClick={() => handleCampaignChange('')}
+              className="w-full sm:w-auto shrink-0 px-3.5 py-2 bg-surface-container/90 hover:bg-surface-container border border-white/40 text-on-surface text-micro font-sans font-bold uppercase tracking-wider transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {isEntryPending ? 'Cancelar pedido / Desvincular' : 'Desvincular da Campanha'}
+            </button>
+          )}
         </div>
       )}
 
@@ -5899,7 +6162,11 @@ export default function CharacterEditorView({
                       : match;
                     setEditedChar(normalizeCharacter(toLoad));
                   }
-                  toast.warning('Essas mudanças não são oficiais. O seu DM precisa analisar e validar.');
+                  if (isFreeEditMode) {
+                    toast.info('Edição desbloqueada. Suas alterações serão salvas diretamente.');
+                  } else {
+                    toast.warning('Essas mudanças não são oficiais. O seu DM precisa analisar e validar.');
+                  }
                 } else {
                   // Locking: load match (approved)
                   const match = characters.find((c) => c.id === characterId);
@@ -5910,9 +6177,11 @@ export default function CharacterEditorView({
               }}
               icon={!isLocked ? Unlock : Edit}
               label={
-                (editedChar?.isPendingDMReview || characters.find((c) => c.id === characterId)?.isPendingDMReview)
-                  ? 'Em Análise pelo Mestre'
-                  : (!isLocked ? 'Bloquear Edição' : 'Editar Ficha')
+                isEntryPending
+                  ? 'Entrada em Análise'
+                  : isPendingReview
+                    ? 'Em Análise pelo Mestre'
+                    : (!isLocked ? 'Bloquear Edição' : 'Editar Ficha')
               }
               variant={!isLocked ? 'primary' : 'secondary'}
               size="sm"
@@ -5940,7 +6209,7 @@ export default function CharacterEditorView({
                 value={editedChar.campaignId || ''}
                 onChange={(e) => handleCampaignChange(e.target.value)}
                 placeholder="Sem Campanha"
-                disabled={userRole === 'dm'}
+                disabled={userRole === 'dm' || isUpdatingCampaign}
                 size="sm"
                 variant="ghost"
                 buttonClassName={`py-1 px-1 text-xs text-on-surface ${userRole === 'dm' ? 'opacity-80 cursor-not-allowed' : ''}`}
@@ -6624,7 +6893,7 @@ export default function CharacterEditorView({
               Atributos Vitais
             </h3>
             
-            <div className={`grid grid-cols-1 sm:grid-cols-2 ${isMagicCharacter ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-4`}>
+            <div className={`grid grid-cols-1 sm:grid-cols-2 ${vitalGridLgClass} gap-4`}>
               {/* Box 1: HP */}
               <div className="bg-surface-container-low p-4 border border-outline-variant flex flex-col justify-between space-y-3 min-h-[220px]">
                 <div className="text-center font-serif text-xs font-bold tracking-widest text-red-500 border-b border-outline-variant/30 pb-2 uppercase">
@@ -6656,10 +6925,11 @@ export default function CharacterEditorView({
 <input maxLength={50}
                             type="text"
                             inputMode="numeric"
-                            disabled={isLocked}
+                            disabled={!canFreeEditLiveStats}
                             value={editedChar.statusPoints?.vida?.danoSofrido ?? 0}
                             onChange={(e) => handleStatusChange('vida', 'danoSofrido', e.target.value)}
                             onBlur={() => handleStatusBlur('vida', 'danoSofrido')}
+                            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                             className={`w-full bg-surface-container-lowest text-center font-mono font-bold text-red-500 border border-outline-variant/50 py-0.5 focus:ring-1 focus:ring-primary outline-none text-xs rounded-none disabled:opacity-75 ${String(editedChar.statusPoints?.vida?.danoSofrido ?? '').length >= 50 ? '!text-red-500' : ''}`}
                           />
 {String(editedChar.statusPoints?.vida?.danoSofrido ?? '').length >= 50 && (
@@ -6684,8 +6954,8 @@ export default function CharacterEditorView({
                 </div>
               </div>
 
-              {/* Box 2: MP */}
-              {isMagicCharacter && (
+              {/* Box 2: MP (Poderes Mágicos) */}
+              {hasPoderesMagicos && (
                 <div className="bg-surface-container-low p-4 border border-outline-variant flex flex-col justify-between space-y-3 min-h-[220px]">
                   <div className="text-center font-serif text-xs font-bold tracking-widest text-[#a2d2ff] border-b border-outline-variant/30 pb-2 uppercase">
                     MAGIA
@@ -6716,10 +6986,11 @@ export default function CharacterEditorView({
 <input maxLength={50}
                               type="text"
                               inputMode="numeric"
-                              disabled={isLocked}
+                              disabled={!canFreeEditLiveStats}
                               value={editedChar.statusPoints?.magia?.magiaExaurida ?? 0}
                               onChange={(e) => handleStatusChange('magia', 'magiaExaurida', e.target.value)}
                               onBlur={() => handleStatusBlur('magia', 'magiaExaurida')}
+                              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                               className={`w-full bg-surface-container-lowest text-center font-mono font-bold text-[#60a5fa] border border-outline-variant/30 py-0.5 focus:ring-1 focus:ring-[#a2d2ff] outline-none text-xs rounded-none disabled:opacity-75 ${String(editedChar.statusPoints?.magia?.magiaExaurida ?? '').length >= 50 ? '!text-red-500' : ''}`}
                             />
 {String(editedChar.statusPoints?.magia?.magiaExaurida ?? '').length >= 50 && (
@@ -6740,10 +7011,79 @@ export default function CharacterEditorView({
                           </td>
                         </tr>
                         <tr className="">
-                          <td className="text-center text-outline font-bold uppercase py-1.5 select-none">FOCUS/FÉ</td>
+                          <td className="text-center text-outline font-bold uppercase py-1.5 select-none">FOCUS</td>
                           <td className="py-1.5">
                             <div className="w-full bg-surface-container-lowest/50 text-center font-mono font-bold text-[#275fcf] py-0.5 border border-outline-variant/20 text-xs rounded-none">
-                              {editedChar.statusPoints?.fe?.valorFinal ?? 0}
+                              {arcaneFocusPoints}
+                            </div>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Box 2b: Fé (Pontos de Fé) — gasta por ativação, 1:1 em Focus (Cap. 9) */}
+              {hasPontosFe && (
+                <div className="bg-surface-container-low p-4 border border-outline-variant flex flex-col justify-between space-y-3 min-h-[220px]">
+                  <div className="text-center font-serif text-xs font-bold tracking-widest text-[#f4a261] border-b border-outline-variant/30 pb-2 uppercase">
+                    FÉ
+                  </div>
+                  <div className="flex-grow flex flex-col justify-center">
+                    <table className="w-full table-fixed text-micro font-sans border-collapse">
+                      <colgroup>
+                        <col className="w-[50%]" />
+                        <col className="w-[50%]" />
+                      </colgroup>
+                      <tbody>
+                        <tr>
+                          <td className="text-center text-outline font-bold uppercase py-1 select-none">TOTAL</td>
+                          <td className="py-1">
+                            <input
+                              type="text"
+                              readOnly
+                              disabled
+                              value={editedChar.statusPoints?.fe?.valorFinal ?? 0}
+                              className="w-full bg-surface-container-lowest/50 text-center font-mono font-bold text-[#f4a261] border border-outline-variant/30 py-0.5 outline-none text-xs rounded-none cursor-not-allowed select-none"
+                            />
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="text-center text-outline font-bold uppercase py-1 select-none">GASTO</td>
+                          <td className="py-1">
+                            <>
+<input maxLength={50}
+                              type="text"
+                              inputMode="numeric"
+                              disabled={!canFreeEditLiveStats}
+                              value={editedChar.statusPoints?.fe?.feExaurida ?? 0}
+                              onChange={(e) => handleStatusChange('fe', 'feExaurida', e.target.value)}
+                              onBlur={() => handleStatusBlur('fe', 'feExaurida')}
+                              onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                              className={`w-full bg-surface-container-lowest text-center font-mono font-bold text-[#e76f51] border border-outline-variant/30 py-0.5 focus:ring-1 focus:ring-[#f4a261] outline-none text-xs rounded-none disabled:opacity-75 ${String(editedChar.statusPoints?.fe?.feExaurida ?? '').length >= 50 ? '!text-red-500' : ''}`}
+                            />
+{String(editedChar.statusPoints?.fe?.feExaurida ?? '').length >= 50 && (
+      <div className="w-full text-right text-micro text-red-500 font-bold animate-pulse mt-0.5 pr-1">
+        Limite atingido (50)
+      </div>
+    )}
+</>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="text-center text-outline font-bold uppercase py-1.5 select-none">FÉ</td>
+                          <td className="py-1.5">
+                            <div className="w-full bg-surface-container-lowest/50 text-center font-mono font-bold text-[#f4a261] py-0.5 border border-outline-variant/20 text-xs rounded-none">
+                              {(Number(editedChar.statusPoints?.fe?.valorFinal) || 0) - (Number(editedChar.statusPoints?.fe?.feExaurida) || 0)}
+                            </div>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td className="text-center text-outline font-bold uppercase py-1.5 select-none">FOCUS</td>
+                          <td className="py-1.5">
+                            <div className="w-full bg-surface-container-lowest/50 text-center font-mono font-bold text-[#c2410c] py-0.5 border border-outline-variant/20 text-xs rounded-none" title="Fé convertida 1:1 em Focus temporário ao ativar (Cap. 9)">
+                              {Math.max(0, (Number(editedChar.statusPoints?.fe?.valorFinal) || 0) - (Number(editedChar.statusPoints?.fe?.feExaurida) || 0))}
                             </div>
                           </td>
                         </tr>
@@ -6784,10 +7124,11 @@ export default function CharacterEditorView({
 <input maxLength={50}
                             type="text"
                             inputMode="numeric"
-                            disabled={isLocked}
+                            disabled={!canFreeEditLiveStats}
                             value={editedChar.statusPoints?.psi?.esforcoMental ?? 0}
                             onChange={(e) => handleStatusChange('psi', 'esforcoMental', e.target.value)}
                             onBlur={() => handleStatusBlur('psi', 'esforcoMental')}
+                            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                             className={`w-full bg-surface-container-lowest text-center font-mono font-bold text-[#fef08a] border border-outline-variant/50 py-0.5 focus:ring-1 focus:ring-[#ffcc00] outline-none text-xs rounded-none disabled:opacity-75 ${String(editedChar.statusPoints?.psi?.esforcoMental ?? '').length >= 50 ? '!text-red-500' : ''}`}
                           />
 {String(editedChar.statusPoints?.psi?.esforcoMental ?? '').length >= 50 && (
@@ -6878,10 +7219,11 @@ export default function CharacterEditorView({
 <input maxLength={50}
                             type="text"
                             inputMode="numeric"
-                            disabled={isLocked}
+                            disabled={!canFreeEditLiveStats}
                             value={editedChar.statusPoints?.heroicos?.danoSofrido ?? 0}
                             onChange={(e) => handleStatusChange('heroicos', 'danoSofrido', e.target.value)}
                             onBlur={() => handleStatusBlur('heroicos', 'danoSofrido')}
+                            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                             className={`w-full bg-surface-container-lowest text-center font-mono font-bold text-[#d8b4fe] border border-outline-variant/50 py-0.5 focus:ring-1 focus:ring-[#9c27b0] outline-none text-xs rounded-none disabled:opacity-75 ${String(editedChar.statusPoints?.heroicos?.danoSofrido ?? '').length >= 50 ? '!text-red-500' : ''}`}
                           />
 {String(editedChar.statusPoints?.heroicos?.danoSofrido ?? '').length >= 50 && (
@@ -7697,8 +8039,9 @@ export default function CharacterEditorView({
 <textarea maxLength={TEXT_LIMITS.DESCRIPTION}
                   value={editedChar.descricaoEfeitos}
                   onChange={(e) => handleDemographicChange('descricaoEfeitos', e.target.value)}
+                  onBlur={() => void handleDescricaoEfeitosBlur()}
                   placeholder="Efeitos..."
-                  disabled={isLocked}
+                  disabled={!canFreeEditLiveStats}
                   className={`w-full h-24 bg-surface-container-lowest border ${fieldErrors.descricaoEfeitos ? 'border-error' : 'border-outline-variant'} p-3 font-sans text-xs text-on-surface placeholder:text-on-surface-variant/70 dark:placeholder:text-outline-variant/40 focus:border-primary focus:ring-0 outline-none disabled:opacity-75 disabled:cursor-not-allowed ${(editedChar.descricaoEfeitos || '').length >= TEXT_LIMITS.DESCRIPTION ? '!text-error' : ''}`}
                 />
 {(editedChar.descricaoEfeitos || '').length >= TEXT_LIMITS.DESCRIPTION && (
@@ -9505,7 +9848,7 @@ export default function CharacterEditorView({
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant/30 font-mono text-sm">
-              <tr className={highlightClass('treasure.ouro', "hover:bg-surface-container-high/40 transition-all duration-300")}>
+              <tr className="hover:bg-surface-container-high/40 transition-all duration-300">
                 <td className="p-3 text-on-surface font-sans flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-yellow-500 block"></span>
                   Ouro
@@ -9515,10 +9858,11 @@ export default function CharacterEditorView({
 <input maxLength={50}
                     type="text"
                     inputMode="numeric"
-                    disabled={isLocked}
+                    disabled={!canFreeEditLiveStats}
                     value={editedChar.treasure?.ouro ?? 0}
                     onChange={(e) => handleTreasureChange('ouro', e.target.value)}
                     onBlur={() => handleTreasureBlur('ouro')}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                     className={`w-full bg-transparent text-center border-none p-1 font-mono font-bold text-secondary text-sm focus:ring-0 outline-none disabled:opacity-75 ${String(editedChar.treasure?.ouro ?? '').length >= 50 ? '!text-red-500' : ''}`}
                   />
 {String(editedChar.treasure?.ouro ?? '').length >= 50 && (
@@ -9530,7 +9874,7 @@ export default function CharacterEditorView({
               
                 </td>
               </tr>
-              <tr className={highlightClass('treasure.prata', "hover:bg-surface-container-high/40 transition-all duration-300")}>
+              <tr className="hover:bg-surface-container-high/40 transition-all duration-300">
                 <td className="p-3 text-on-surface font-sans flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-slate-300 block"></span>
                   Prata
@@ -9540,10 +9884,11 @@ export default function CharacterEditorView({
 <input maxLength={50}
                     type="text"
                     inputMode="numeric"
-                    disabled={isLocked}
+                    disabled={!canFreeEditLiveStats}
                     value={editedChar.treasure?.prata ?? 0}
                     onChange={(e) => handleTreasureChange('prata', e.target.value)}
                     onBlur={() => handleTreasureBlur('prata')}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                     className={`w-full bg-transparent text-center border-none p-1 font-mono font-bold text-secondary text-sm focus:ring-0 outline-none disabled:opacity-75 ${String(editedChar.treasure?.prata ?? '').length >= 50 ? '!text-red-500' : ''}`}
                   />
 {String(editedChar.treasure?.prata ?? '').length >= 50 && (
@@ -9555,7 +9900,7 @@ export default function CharacterEditorView({
               
                 </td>
               </tr>
-              <tr className={highlightClass('treasure.bronze', "hover:bg-surface-container-high/40 transition-all duration-300")}>
+              <tr className="hover:bg-surface-container-high/40 transition-all duration-300">
                 <td className="p-3 text-on-surface font-sans flex items-center gap-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-700 block"></span>
                   Bronze
@@ -9565,10 +9910,11 @@ export default function CharacterEditorView({
 <input maxLength={50}
                     type="text"
                     inputMode="numeric"
-                    disabled={isLocked}
+                    disabled={!canFreeEditLiveStats}
                     value={editedChar.treasure?.bronze ?? 0}
                     onChange={(e) => handleTreasureChange('bronze', e.target.value)}
                     onBlur={() => handleTreasureBlur('bronze')}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
                     className={`w-full bg-transparent text-center border-none p-1 font-mono font-bold text-secondary text-sm focus:ring-0 outline-none disabled:opacity-75 ${String(editedChar.treasure?.bronze ?? '').length >= 50 ? '!text-red-500' : ''}`}
                   />
 {String(editedChar.treasure?.bronze ?? '').length >= 50 && (
@@ -9800,7 +10146,7 @@ export default function CharacterEditorView({
                   value={editedChar.campaignId || ''}
                   onChange={(e) => handleCampaignChange(e.target.value)}
                   placeholder="Sem Campanha"
-                  disabled={userRole === 'dm'}
+                  disabled={userRole === 'dm' || isUpdatingCampaign}
                   size="sm"
                   variant="default"
                   buttonClassName={userRole === 'dm' ? 'opacity-80 cursor-not-allowed' : ''}
@@ -9866,7 +10212,11 @@ export default function CharacterEditorView({
                           : match;
                         setEditedChar(normalizeCharacter(toLoad));
                       }
-                      toast.warning('Essas mudanças não são oficiais. O seu DM precisa analisar e validar.');
+                      if (isFreeEditMode) {
+                        toast.info('Edição desbloqueada. Suas alterações serão salvas diretamente.');
+                      } else {
+                        toast.warning('Essas mudanças não são oficiais. O seu DM precisa analisar e validar.');
+                      }
                     } else {
                       // Locking: load match (approved)
                       const match = characters.find((c) => c.id === characterId);
@@ -9885,9 +10235,15 @@ export default function CharacterEditorView({
                     <span className="material-symbols-outlined text-lg">
                       {!isLocked ? 'lock_open' : 'edit'}
                     </span>
-                    <span>{!isLocked ? 'Bloquear Edição' : ' EDITAR FICHA'}</span>
+                    <span>
+                      {isEntryPending
+                        ? 'Entrada em Análise'
+                        : isPendingReview
+                          ? 'Em Análise pelo Mestre'
+                          : (!isLocked ? 'Bloquear Edição' : 'Editar Ficha')}
+                    </span>
                   </div>
-                  {isLocked && (
+                  {isLocked && (!isFreeEditMode || isPendingReview) && (
                     <span className="material-symbols-outlined text-lg text-amber-500 animate-pulse">
                       warning
                     </span>
@@ -10099,8 +10455,8 @@ export default function CharacterEditorView({
             {/* Modal Content */}
             <div className="flex-1 overflow-y-auto pr-2 custom-scrollbar space-y-4 min-h-0">
 
-              {/* Focus/Fé Allocation Embedded Form inside Grimório Modal */}
-              {isMagicCharacter && (
+              {/* Distribuição permanente de Focus: só arcanos (divinos usam Fé flexível, §3.2) */}
+              {isArcane && (
                 <div className="bg-surface-container border border-outline-variant/60 p-4 space-y-4">
                   {/* Collapsible Accordion Header */}
                   <button
@@ -10111,7 +10467,7 @@ export default function CharacterEditorView({
                     <div className="flex items-center gap-2">
                       <span className="material-symbols-outlined text-[#4cc9f0] text-sm group-hover:scale-110 transition-transform">bolt</span>
                       <h4 className="font-serif text-xs text-primary uppercase tracking-wider font-semibold group-hover:text-on-surface transition-colors">
-                        Distribuição de Focus / Fé
+                        Distribuição de Focus
                       </h4>
                     </div>
                     <div className="flex items-center gap-3 select-none">
@@ -10127,26 +10483,35 @@ export default function CharacterEditorView({
                   {isFocusAllocationExpanded && (
                     <div className="space-y-4 pt-3 border-t border-outline-variant/20 animate-fadeIn">
                       <p className="font-sans text-caption text-on-surface-variant leading-relaxed">
-                        Distribua seus pontos de Focus e Fé entre as Formas e Caminhos. O somatório não pode exceder seus pontos totais.
+                        Distribua seus pontos de Focus entre as Formas e Caminhos. O somatório não pode exceder seus pontos totais. Máximo de {PATH_MAX} por Caminho e {FORM_MAX} por Forma; basta 1 Caminho (Forma 0 é válida).
                       </p>
 
-                      {/* Forms Numeric Stepper / Inputs */}
+                      {/* Forms Numeric Stepper / Inputs (Feiticeiro não usa Formas, Cap. 5, L127) */}
+                      {isFeiticeiro ? (
+                        <p className="font-sans text-caption text-on-surface-variant italic">
+                          Feiticeiros não colocam Focus em Formas: todo o Focus vai para os Caminhos.
+                        </p>
+                      ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        {/* CRIAR */}
-                        <div className={highlightDirectClass(isCriarChanged, 'p-3 sm:p-2.5 flex flex-row sm:flex-col items-center justify-between gap-3 sm:gap-2 rounded-sm border transition-all bg-surface-container border-outline-variant/40')}>
+                        {MAGIC_FORMS.map((form) => {
+                          const value = form === 'criar' ? tempFocusCriar : form === 'controlar' ? tempFocusControlar : tempFocusEntender;
+                          const setValue = form === 'criar' ? setTempFocusCriar : form === 'controlar' ? setTempFocusControlar : setTempFocusEntender;
+                          const changed = form === 'criar' ? isCriarChanged : form === 'controlar' ? isControlarChanged : isEntenderChanged;
+                          return (
+                        <div key={form} className={highlightDirectClass(changed, 'p-3 sm:p-2.5 flex flex-row sm:flex-col items-center justify-between gap-3 sm:gap-2 rounded-sm border transition-all bg-surface-container border-outline-variant/40')}>
                           <span className="font-sans text-micro sm:text-micro font-bold text-outline uppercase tracking-wider flex items-center gap-1.5 flex-wrap">
-                            <span>CRIAR</span>
-                            {isCriarChanged && (
+                            <span>{MAGIC_FORM_LABELS[form].toUpperCase()}</span>
+                            {changed && (
                               <span className="text-micro text-amber-500 font-mono font-bold lowercase normal-case tracking-normal">
-                                (antes: {Number(originalChar?.focusAllocation?.criar) || 0})
+                                (antes: {Number(originalChar?.focusAllocation?.[form]) || 0})
                               </span>
                             )}
                           </span>
                           <div className="flex items-center gap-2 sm:gap-1.5">
                             <button
                               type="button"
-                              disabled={isLocked}
-                              onClick={() => setTempFocusCriar(prev => Math.max(0, prev - 1))}
+                              disabled={isLocked || value <= 0}
+                              onClick={() => setValue(prev => Math.max(0, prev - 1))}
                               className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-sm sm:text-xs font-bold cursor-pointer disabled:opacity-50"
                             >
                               -
@@ -10154,107 +10519,30 @@ export default function CharacterEditorView({
                             <input
                               type="number"
                               min="0"
+                              max={FORM_MAX}
                               disabled={isLocked}
-                              value={tempFocusCriar}
+                              value={value}
                               onChange={(e) => {
                                 const val = parseInt(e.target.value, 10);
-                                setTempFocusCriar(isNaN(val) ? 0 : Math.max(0, val));
+                                setValue(isNaN(val) ? 0 : Math.min(FORM_MAX, Math.max(0, val)));
                               }}
                               className="w-12 h-9 sm:w-10 sm:h-7 text-center bg-surface-container border border-outline-variant/60 text-on-surface font-mono text-sm sm:text-xs font-bold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
                             />
                             <button
                               type="button"
-                              disabled={isLocked}
-                              onClick={() => setTempFocusCriar(prev => prev + 1)}
+                              disabled={isLocked || value >= FORM_MAX}
+                              title={value >= FORM_MAX ? `Máximo de ${FORM_MAX} por Forma` : undefined}
+                              onClick={() => setValue(prev => Math.min(FORM_MAX, prev + 1))}
                               className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-sm sm:text-xs font-bold cursor-pointer disabled:opacity-50"
                             >
                               +
                             </button>
                           </div>
                         </div>
-
-                        {/* CONTROLAR */}
-                        <div className={highlightDirectClass(isControlarChanged, 'p-3 sm:p-2.5 flex flex-row sm:flex-col items-center justify-between gap-3 sm:gap-2 rounded-sm border transition-all bg-surface-container border-outline-variant/40')}>
-                          <span className="font-sans text-micro sm:text-micro font-bold text-outline uppercase tracking-wider flex items-center gap-1.5 flex-wrap">
-                            <span>CONTROLAR</span>
-                            {isControlarChanged && (
-                              <span className="text-micro text-amber-500 font-mono font-bold lowercase normal-case tracking-normal">
-                                (antes: {Number(originalChar?.focusAllocation?.controlar) || 0})
-                              </span>
-                            )}
-                          </span>
-                          <div className="flex items-center gap-2 sm:gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isLocked}
-                              onClick={() => setTempFocusControlar(prev => Math.max(0, prev - 1))}
-                              className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-sm sm:text-xs font-bold cursor-pointer disabled:opacity-50"
-                            >
-                              -
-                            </button>
-                            <input
-                              type="number"
-                              min="0"
-                              disabled={isLocked}
-                              value={tempFocusControlar}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value, 10);
-                                setTempFocusControlar(isNaN(val) ? 0 : Math.max(0, val));
-                              }}
-                              className="w-12 h-9 sm:w-10 sm:h-7 text-center bg-surface-container border border-outline-variant/60 text-on-surface font-mono text-sm sm:text-xs font-bold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
-                            />
-                            <button
-                              type="button"
-                              disabled={isLocked}
-                              onClick={() => setTempFocusControlar(prev => prev + 1)}
-                              className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-sm sm:text-xs font-bold cursor-pointer disabled:opacity-50"
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* ENTENDER */}
-                        <div className={highlightDirectClass(isEntenderChanged, 'p-3 sm:p-2.5 flex flex-row sm:flex-col items-center justify-between gap-3 sm:gap-2 rounded-sm border transition-all bg-surface-container border-outline-variant/40')}>
-                          <span className="font-sans text-micro sm:text-micro font-bold text-outline uppercase tracking-wider flex items-center gap-1.5 flex-wrap">
-                            <span>ENTENDER</span>
-                            {isEntenderChanged && (
-                              <span className="text-micro text-amber-500 font-mono font-bold lowercase normal-case tracking-normal">
-                                (antes: {Number(originalChar?.focusAllocation?.entender) || 0})
-                              </span>
-                            )}
-                          </span>
-                          <div className="flex items-center gap-2 sm:gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isLocked}
-                              onClick={() => setTempFocusEntender(prev => Math.max(0, prev - 1))}
-                              className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-sm sm:text-xs font-bold cursor-pointer disabled:opacity-50"
-                            >
-                              -
-                            </button>
-                            <input
-                              type="number"
-                              min="0"
-                              disabled={isLocked}
-                              value={tempFocusEntender}
-                              onChange={(e) => {
-                                const val = parseInt(e.target.value, 10);
-                                setTempFocusEntender(isNaN(val) ? 0 : Math.max(0, val));
-                              }}
-                              className="w-12 h-9 sm:w-10 sm:h-7 text-center bg-surface-container border border-outline-variant/60 text-on-surface font-mono text-sm sm:text-xs font-bold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
-                            />
-                            <button
-                              type="button"
-                              disabled={isLocked}
-                              onClick={() => setTempFocusEntender(prev => prev + 1)}
-                              className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-sm sm:text-xs font-bold cursor-pointer disabled:opacity-50"
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
+                          );
+                        })}
                       </div>
+                      )}
 
                       {/* Caminhos list section */}
                       <div className="space-y-3">
@@ -10265,13 +10553,12 @@ export default function CharacterEditorView({
                               type="button"
                               onClick={() => {
                                 const alreadyChosen = tempCaminhos.map(c => c.nome);
-                                const ALL_FOCUS_PATHS = ['Luz', 'Trevas', 'Água', 'Fogo', 'Terra', 'Ar', 'Humanos', 'Animais', 'Plantas', 'Metais', 'Arcano', 'Caos'];
-                                const nextAvailable = ALL_FOCUS_PATHS.find(p => !alreadyChosen.includes(p));
+                                const nextAvailable = MAGIC_PATHS.find(p => !alreadyChosen.includes(p));
                                 if (nextAvailable) {
                                   setTempCaminhos(prev => [...prev, { nome: nextAvailable, valor: 0 }]);
                                 }
                               }}
-                              disabled={tempCaminhos.length >= 12}
+                              disabled={tempCaminhos.length >= MAGIC_PATHS.length}
                               className="flex items-center gap-1 px-2.5 py-1 text-micro border border-[#4cc9f0]/40 text-[#4cc9f0] hover:bg-surface-container/10 hover:border-[#4cc9f0] transition-colors uppercase font-bold cursor-pointer disabled:opacity-50"
                             >
                               <span className="material-symbols-outlined text-xs">add</span>
@@ -10314,10 +10601,11 @@ export default function CharacterEditorView({
                             }
 
                             return list.map((caminho) => {
-                              const ALL_FOCUS_PATHS = ['Luz', 'Trevas', 'Água', 'Fogo', 'Terra', 'Ar', 'Humanos', 'Animais', 'Plantas', 'Metais', 'Arcano', 'Caos'];
                               // For selecting other paths, exclude those currently chosen (excluding this one)
                               const otherChosen = tempCaminhos.filter((_, i) => i !== caminho.idx).map(c => c.nome);
-                              const availablePaths = ALL_FOCUS_PATHS.filter(p => !otherChosen.includes(p));
+                              const availablePaths: string[] = MAGIC_PATHS.filter(p => !otherChosen.includes(p));
+                              // Caminho legado fora da lista (ex.: Metais/Arcano): continua visível para poder ser trocado.
+                              if (!availablePaths.includes(caminho.nome)) availablePaths.unshift(caminho.nome);
                               
                               const isAdded = caminho.diffStatus === 'added';
                               const isRemoved = caminho.diffStatus === 'removed';
@@ -10411,18 +10699,20 @@ export default function CharacterEditorView({
                                         <input
                                           type="number"
                                           min="0"
+                                          max={PATH_MAX}
                                           disabled={isLocked || isRemoved}
                                           value={caminho.valor}
                                           onChange={(e) => {
                                             const val = parseInt(e.target.value, 10);
-                                            setTempCaminhos(prev => prev.map((c, i) => i === caminho.idx ? { ...c, valor: isNaN(val) ? 0 : Math.max(0, val) } : c));
+                                            setTempCaminhos(prev => prev.map((c, i) => i === caminho.idx ? { ...c, valor: isNaN(val) ? 0 : Math.min(PATH_MAX, Math.max(0, val)) } : c));
                                           }}
                                           className="w-12 h-9 sm:w-10 sm:h-7 text-center bg-surface-container border border-outline-variant/60 text-on-surface font-mono text-sm sm:text-xs font-bold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none disabled:opacity-50"
                                         />
                                         <button
                                           type="button"
-                                          disabled={isLocked || isRemoved}
-                                          onClick={() => setTempCaminhos(prev => prev.map((c, i) => i === caminho.idx ? { ...c, valor: caminho.valor + 1 } : c))}
+                                          disabled={isLocked || isRemoved || caminho.valor >= PATH_MAX}
+                                          title={caminho.valor >= PATH_MAX ? `Máximo de ${PATH_MAX} por Caminho` : undefined}
+                                          onClick={() => setTempCaminhos(prev => prev.map((c, i) => i === caminho.idx ? { ...c, valor: Math.min(PATH_MAX, caminho.valor + 1) } : c))}
                                           className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center bg-surface-container border border-outline-variant hover:border-primary text-on-surface text-sm sm:text-xs font-bold cursor-pointer disabled:opacity-50"
                                         >
                                           +
@@ -10431,21 +10721,6 @@ export default function CharacterEditorView({
                                     </div>
                                   </div>
 
-                                  {/* Path Affinity Display */}
-                                  {(() => {
-                                    const badge = getPathAffinityBadge(caminho.nome);
-                                    if (badge) {
-                                      return (
-                                        <div className={`p-1.5 border flex items-center justify-between gap-2 ${badge.bgClass} ${badge.borderClass} text-micro mt-1`}>
-                                          <span className="font-sans text-on-surface-variant font-bold uppercase tracking-wider">Afinidade:</span>
-                                          <span className={`px-1 py-0.2 font-sans font-bold uppercase tracking-widest border ${badge.textClass} ${badge.borderClass}`}>
-                                            {badge.label.replace('Canônico / ', '')}
-                                          </span>
-                                        </div>
-                                      );
-                                    }
-                                    return null;
-                                  })()}
                                 </div>
                               );
                             });
@@ -10455,18 +10730,12 @@ export default function CharacterEditorView({
 
                       {/* Warning Messages and Save Buttons */}
                       <div className="pt-1.5 space-y-2">
-                        {isFocusAllocationOverspent && (
-                          <div className="p-2 bg-red-950/40 border border-red-800 text-red-400 font-sans text-caption flex items-center gap-2">
+                        {focusAllocationErrors.map((err) => (
+                          <div key={err} className="p-2 bg-red-950/40 border border-red-800 text-red-400 font-sans text-caption flex items-center gap-2">
                             <span className="material-symbols-outlined text-sm">warning</span>
-                            <span>Pontos excedidos! Você distribuiu {currentTotalTempFocus} de {totalFocusPoints} pontos.</span>
+                            <span>{err}</span>
                           </div>
-                        )}
-                        {!isFocusAllocationOverspent && (!hasAtLeastOneForm || !hasAtLeastOnePath) && (
-                          <div className="p-2 bg-amber-950/40 border border-amber-800 text-[#ffe082] font-sans text-caption flex items-center gap-2 leading-relaxed">
-                            <span className="material-symbols-outlined text-sm">info</span>
-                            <span>Selecione pelo menos uma Forma (Criar/Controlar/Entender) e um Caminho.</span>
-                          </div>
-                        )}
+                        ))}
 
                         {!isLocked && (
                           <div className="flex justify-end">
@@ -10520,171 +10789,171 @@ export default function CharacterEditorView({
               
                     </div>
 
-                    {/* Forma & Caminho with Granular Fields & Limits Validation */}
+                    {/* Forma & Caminho (D6: a magia marca uma Forma, que pode valer 0) */}
                     <div className="col-span-1 sm:col-start-2 sm:row-start-1 sm:row-span-4 flex flex-col gap-2">
                       <label className="font-sans text-micro font-bold text-outline uppercase tracking-widest border-b border-outline-variant/30 pb-1">
                         Forma & Caminho
                       </label>
-                      <div className="space-y-2 bg-surface-container border border-outline-variant/40 p-3">
-                        {/* CRIAR */}
-                        <div className="flex items-center justify-between gap-4">
-                          <div className="flex flex-col">
-                            <span className="font-sans text-xs font-medium text-on-surface uppercase">CRIAR</span>
-                            <span className="font-mono text-micro text-outline">Limite Alocado: {editedChar.focusAllocation?.criar || 0}</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setEditingSpell(prev => {
-                                const current = Number(prev?.criar) || 0;
-                                return { ...prev, criar: Math.max(0, current - 1) };
-                              })}
-                              className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary"
-                            >
-                              -
-                            </button>
-                            <span className="font-mono text-sm font-bold w-6 text-center">{editingSpell?.criar || 0}</span>
-                            <button
-                              type="button"
-                              onClick={() => setEditingSpell(prev => {
-                                const current = Number(prev?.criar) || 0;
-                                const max = Number(editedChar.focusAllocation?.criar) || 0;
-                                return { ...prev, criar: Math.min(max, current + 1) };
-                              })}
-                              className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary"
-                            >
-                              +
-                            </button>
-                          </div>
+                      <div className="space-y-3 bg-surface-container border border-outline-variant/40 p-3">
+                        {/* Resumo no topo: Focus do ritual (Cap. 9, L54) e, no divino, Fé usada */}
+                        <div className="flex flex-wrap justify-between gap-2 font-mono text-micro text-on-surface-variant">
+                          <span>Focus do ritual: <strong className="text-[#4cc9f0] text-xs">{editingRitualFocus}</strong></span>
+                          {isDivine && (
+                            <span>
+                              Fé usada: <strong className={`text-xs ${editingAllocatedPoints > totalFaithPoints ? 'text-red-400' : 'text-on-surface'}`}>{editingAllocatedPoints} / {totalFaithPoints}</strong>
+                            </span>
+                          )}
                         </div>
+                        <p className="font-sans text-micro text-on-surface-variant leading-relaxed">
+                          {isDivine
+                            ? 'Escolha a Forma e o Caminho da magia. Cada ponto colocado custa 1 de Fé ao ativar. Focus do ritual = Forma + Caminho.'
+                            : 'Escolha a Forma e o Caminho da magia, dentro do que você distribuiu. Focus do ritual = Forma + Caminho.'}
+                        </p>
 
-                        {/* CONTROLAR */}
-                        <div className="flex items-center justify-between gap-4 border-t border-outline-variant/20 pt-2">
-                          <div className="flex flex-col">
-                            <span className="font-sans text-xs font-medium text-on-surface uppercase">CONTROLAR</span>
-                            <span className="font-mono text-micro text-outline">Limite Alocado: {editedChar.focusAllocation?.controlar || 0}</span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setEditingSpell(prev => {
-                                const current = Number(prev?.controlar) || 0;
-                                return { ...prev, controlar: Math.max(0, current - 1) };
-                              })}
-                              className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary"
-                            >
-                              -
-                            </button>
-                            <span className="font-mono text-sm font-bold w-6 text-center">{editingSpell?.controlar || 0}</span>
-                            <button
-                              type="button"
-                              onClick={() => setEditingSpell(prev => {
-                                const current = Number(prev?.controlar) || 0;
-                                const max = Number(editedChar.focusAllocation?.controlar) || 0;
-                                return { ...prev, controlar: Math.min(max, current + 1) };
-                              })}
-                              className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary"
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
+                        {/* Forma: escolha + valor na mesma linha */}
+                        {isFeiticeiro ? (
+                          <p className="font-sans text-micro text-on-surface-variant italic">
+                            Feiticeiros não usam Formas: o Focus do ritual vem só do Caminho.
+                          </p>
+                        ) : (() => {
+                          const forma: MagicForm = editingSpell?.forma || 'criar';
+                          const value = Number(editingSpell?.[forma]) || 0;
+                          const max = getSpellFormMax(forma);
+                          const canInc = value < max && (!isDivine || faithRemainingForSpell > 0);
+                          return (
+                            <div className="space-y-1.5 border-t border-outline-variant/20 pt-2">
+                              <div className="flex items-center justify-between">
+                                <span className="font-sans text-micro font-bold text-outline uppercase tracking-wider">Forma</span>
+                                <span className="font-mono text-micro text-outline">
+                                  {isDivine ? `máx. ${FORM_MAX}` : `distribuído: ${max}`}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <div className="flex-1 min-w-0">
+                                  <CustomSelect
+                                    value={forma}
+                                    onChange={(e) => selectSpellForm(e.target.value as MagicForm)}
+                                    variant="parchment"
+                                    size="sm"
+                                    options={MAGIC_FORMS.map(f => ({ value: f, label: MAGIC_FORM_LABELS[f] }))}
+                                  />
+                                </div>
+                                {renderSpellStepper(
+                                  value,
+                                  () => setEditingSpell(prev => ({ ...prev, [forma]: Math.max(0, (Number(prev?.[forma]) || 0) - 1) })),
+                                  () => setEditingSpell(prev => ({ ...prev, [forma]: Math.min(max, (Number(prev?.[forma]) || 0) + 1) })),
+                                  canInc,
+                                  isDivine && faithRemainingForSpell <= 0 ? 'Sem Pontos de Fé disponíveis' : 'Limite atingido'
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
 
-                        {/* ENTENDER */}
-                        <div className="flex items-center justify-between gap-4 border-t border-outline-variant/20 pt-2">
-                          <div className="flex flex-col">
-                            <span className="font-sans text-xs font-medium text-on-surface uppercase">ENTENDER</span>
-                            <span className="font-mono text-micro text-outline">Limite Alocado: {editedChar.focusAllocation?.entender || 0}</span>
+                        {/* Caminhos: arcano vê os que distribuiu; divino adiciona só os que a magia usa */}
+                        <div className="space-y-1.5 border-t border-outline-variant/20 pt-2">
+                          <div className="flex items-center justify-between">
+                            <span className="font-sans text-micro font-bold text-outline uppercase tracking-wider">Caminho</span>
+                            <span className="font-mono text-micro text-outline">máx. {PATH_MAX}</span>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => setEditingSpell(prev => {
-                                const current = Number(prev?.entender) || 0;
-                                return { ...prev, entender: Math.max(0, current - 1) };
-                              })}
-                              className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary"
-                            >
-                              -
-                            </button>
-                            <span className="font-mono text-sm font-bold w-6 text-center">{editingSpell?.entender || 0}</span>
-                            <button
-                              type="button"
-                              onClick={() => setEditingSpell(prev => {
-                                const current = Number(prev?.entender) || 0;
-                                const max = Number(editedChar.focusAllocation?.entender) || 0;
-                                return { ...prev, entender: Math.min(max, current + 1) };
-                              })}
-                              className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary"
-                            >
-                              +
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Caminhos */}
-                        {(() => {
-                          const alloc = editedChar.focusAllocation;
-                          const allocatedCaminhosList = alloc?.caminhos && alloc.caminhos.length > 0
-                            ? alloc.caminhos
-                            : [{ nome: alloc?.caminhoNome || 'Luz', valor: alloc?.caminhoValor || 0 }];
-
-                          return allocatedCaminhosList.map((cam, idx) => {
-                            const currentVal = Number(editingSpell?.caminhosValores?.[cam.nome]) || 0;
+                          {spellPathRows.length === 0 && (
+                            <p className="font-sans text-micro text-on-surface-variant italic">
+                              {isDivine ? 'Adicione o Caminho da magia abaixo.' : 'Nenhum Caminho distribuído.'}
+                            </p>
+                          )}
+                          {spellPathRows.map((row) => {
+                            const currentVal = Number(editingSpell?.caminhosValores?.[row.nome]) || 0;
+                            const canInc = currentVal < row.max && (!isDivine || faithRemainingForSpell > 0);
                             return (
-                              <div key={idx} className="flex items-center justify-between gap-4 border-t border-outline-variant/20 pt-2">
-                                <div className="flex flex-col">
-                                  <span className="font-sans text-xs font-medium text-[#4cc9f0] uppercase">{cam.nome}</span>
-                                  <span className="font-mono text-micro text-outline">Limite Alocado: {cam.valor}</span>
+                              <div key={row.nome} className="flex items-center justify-between gap-3">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {isDivine && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingSpell(prev => {
+                                        const caminhos = { ...(prev?.caminhosValores || {}) };
+                                        delete caminhos[row.nome];
+                                        return { ...prev, caminhosValores: caminhos };
+                                      })}
+                                      className="material-symbols-outlined text-[14px] text-on-surface-variant hover:text-rose-400 cursor-pointer"
+                                      title="Remover Caminho"
+                                    >
+                                      close
+                                    </button>
+                                  )}
+                                  <span className="font-sans text-xs font-medium text-[#4cc9f0] uppercase truncate">{row.nome}</span>
+                                  {!isDivine && (
+                                    <span className="font-mono text-micro text-outline">(distribuído: {row.max})</span>
+                                  )}
                                 </div>
-                                <div className="flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingSpell(prev => {
-                                      const currentCaminhos = prev?.caminhosValores ? { ...prev.caminhosValores } : {};
-                                      const currentVal = Number(currentCaminhos[cam.nome]) || 0;
-                                      currentCaminhos[cam.nome] = Math.max(0, currentVal - 1);
-                                      return { ...prev, caminhosValores: currentCaminhos };
-                                    })}
-                                    className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary"
-                                  >
-                                    -
-                                  </button>
-                                  <span className="font-mono text-sm font-bold w-6 text-center">{currentVal}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => setEditingSpell(prev => {
-                                      const currentCaminhos = prev?.caminhosValores ? { ...prev.caminhosValores } : {};
-                                      const currentVal = Number(currentCaminhos[cam.nome]) || 0;
-                                      const max = Number(cam.valor) || 0;
-                                      currentCaminhos[cam.nome] = Math.min(max, currentVal + 1);
-                                      return { ...prev, caminhosValores: currentCaminhos };
-                                    })}
-                                    className="w-6 h-6 flex items-center justify-center bg-surface-container border border-outline-variant/60 text-on-surface text-xs cursor-pointer hover:border-primary"
-                                  >
-                                    +
-                                  </button>
-                                </div>
+                                {renderSpellStepper(
+                                  currentVal,
+                                  () => setEditingSpell(prev => {
+                                    const caminhos = { ...(prev?.caminhosValores || {}) };
+                                    caminhos[row.nome] = Math.max(0, (Number(caminhos[row.nome]) || 0) - 1);
+                                    return { ...prev, caminhosValores: caminhos };
+                                  }),
+                                  () => setEditingSpell(prev => {
+                                    const caminhos = { ...(prev?.caminhosValores || {}) };
+                                    caminhos[row.nome] = Math.min(row.max, (Number(caminhos[row.nome]) || 0) + 1);
+                                    return { ...prev, caminhosValores: caminhos };
+                                  }),
+                                  canInc,
+                                  isDivine && faithRemainingForSpell <= 0 ? 'Sem Pontos de Fé disponíveis' : 'Limite atingido'
+                                )}
                               </div>
                             );
-                          });
-                        })()}
+                          })}
+                          {isDivine && (() => {
+                            const used = Object.keys(editingSpell?.caminhosValores || {});
+                            const available = MAGIC_PATHS.filter(p => !used.includes(p));
+                            if (available.length === 0) return null;
+                            return (
+                              <CustomSelect
+                                value=""
+                                placeholder="+ adicionar caminho"
+                                onChange={(e) => {
+                                  const nome = e.target.value;
+                                  if (!nome) return;
+                                  setEditingSpell(prev => ({
+                                    ...prev,
+                                    caminhosValores: { ...(prev?.caminhosValores || {}), [nome]: faithRemainingForSpell > 0 ? 1 : 0 }
+                                  }));
+                                }}
+                                variant="parchment"
+                                size="sm"
+                                options={available.map(p => ({ value: p, label: p }))}
+                              />
+                            );
+                          })()}
+                        </div>
                       </div>
                     </div>
 
-                    {/* Custo em PM */}
+                    {/* Custo em PM (arcano) ou Ativação em Fé (divino): sugerido, editável, com aviso (D7) */}
                     <div className="col-span-1 sm:col-start-1 sm:row-start-2 flex flex-col gap-1">
                       <label className="font-sans text-micro font-bold text-outline uppercase tracking-widest">
-                        Custo em PM
+                        {isDivine ? 'Ativação (Fé)' : 'Custo em PM'}
                       </label>
                       <input
                         type="number"
                         min="0"
                         value={editingSpell?.cost || ''}
                         onChange={(e) => setEditingSpell(prev => ({ ...prev, cost: e.target.value }))}
-                        placeholder="Ex: 3"
+                        placeholder={editingSuggestedBaseCost > 0 ? `Sugerido: ${editingSuggestedBaseCost}` : 'Ex: 3'}
                         className="w-full bg-surface-container border border-outline-variant/60 p-2 text-on-surface font-sans text-sm focus:ring-1 focus:ring-primary outline-none"
                       />
+                      {isPotencializarMagia && (Number(editingSpell?.cost) || 0) > 0 && (
+                        <span className="font-mono text-micro text-outline">
+                          Com Potencializar Magia: {applyPotencializar(Number(editingSpell?.cost) || 0, true)} {isDivine ? 'Fé' : 'PM'}
+                        </span>
+                      )}
+                      {editingSuggestedBaseCost > 0 && (Number(editingSpell?.cost) || 0) !== editingSuggestedBaseCost && (
+                        <span className="font-sans text-micro text-amber-600 dark:text-[#ffe082] flex items-center gap-1">
+                          <span className="material-symbols-outlined text-xs">warning</span>
+                          {getSpellCostRuleMessage(editingSpell || {}, editingSuggestedBaseCost)}
+                        </span>
+                      )}
                     </div>
 
                     {/* Alcance (metros) */}
@@ -10811,7 +11080,7 @@ export default function CharacterEditorView({
                     <p className="font-sans text-xs text-on-surface-variant leading-relaxed">
                       Gerencie as magias, preces e rituais conhecidos por seu personagem.
                     </p>
-                    {!isLocked && isSavedAllocationValid && (
+                    {!isLocked && canWriteSpells && (
                       <button
                         type="button"
                         onClick={() => handleStartEditSpell()}
@@ -10823,6 +11092,16 @@ export default function CharacterEditorView({
                     )}
                   </div>
  
+                  {/* Referência da magia divina (Cap. 9, L172; Cap. 6, L312) */}
+                  {isDivine && (
+                    <div className="p-3 bg-amber-950/20 border border-amber-800/40 font-sans text-caption text-on-surface-variant leading-relaxed flex gap-2">
+                      <span className="material-symbols-outlined text-sm text-amber-500">auto_awesome</span>
+                      <span>
+                        Gaste a Fé ao ativar (1 ponto de Fé por ponto de Focus); dura 3d6 rodadas, e nesse tempo você lança quantas magias couberem no Focus ativado. Depois, fadiga (Testes Difíceis) por [4d6 − CON] rodadas. Recupera 1 de Fé a cada 30 min de oração.
+                      </span>
+                    </div>
+                  )}
+
                   {/* Spells Grid */}
                   {(!visibleSpells || visibleSpells.length === 0) ? (
                     <div className="text-center py-12 border border-dashed border-outline-variant/40 bg-surface-container-low/30 space-y-3">
@@ -10830,7 +11109,7 @@ export default function CharacterEditorView({
                       <p className="font-serif italic text-sm text-primary/70">
                         O grimório está em branco. Nenhuma runa ou feitiço foi escrito ainda.
                       </p>
-                      {!isLocked && isSavedAllocationValid && (
+                      {!isLocked && canWriteSpells && (
                         <button
                           type="button"
                           onClick={() => handleStartEditSpell()}
@@ -10839,9 +11118,9 @@ export default function CharacterEditorView({
                           Escrever Primeiro Feitiço
                         </button>
                       )}
-                      {!isLocked && !isSavedAllocationValid && (
+                      {!isLocked && !canWriteSpells && (
                         <p className="font-sans text-xs text-secondary">
-                          Configure e salve a distribuição de Focus / Fé acima para poder inscrever feitiços.
+                          Configure e salve a distribuição de Focus acima para poder inscrever feitiços.
                         </p>
                       )}
                     </div>
@@ -10877,7 +11156,7 @@ export default function CharacterEditorView({
                                     {spell.name}
                                   </span>
                                   <span className="text-micro text-on-surface/75 font-mono mt-1">
-                                    Foco: {spell.focus} | Custo: {spell.cost} PM
+                                    Foco: {spell.focus} | {isDivine ? `Ativação: ${spell.cost} Fé` : `Custo: ${spell.cost} PM`}
                                   </span>
                                 </div>
                               )}
@@ -10923,7 +11202,24 @@ export default function CharacterEditorView({
                               {/* Magic Details tags */}
                               <div className="flex flex-wrap gap-x-3 gap-y-1 text-micro font-mono text-on-surface-variant/80 mb-3 border-b border-outline-variant/20 pb-2">
                                 {spell.focus && <span>Foco: <strong className="text-on-surface">{spell.focus}</strong></span>}
-                                {spell.cost && <span>Custo: <strong className="text-amber-600 dark:text-[#ffe082]">{spell.cost}</strong></span>}
+                                {spell.cost && (() => {
+                                  const suggested = getSuggestedSpellBaseCost(spell);
+                                  const baseCost = Number(spell.baseCost !== undefined ? spell.baseCost : spell.cost) || 0;
+                                  const differs = suggested > 0 && baseCost !== suggested;
+                                  return (
+                                    <span className="inline-flex items-center gap-0.5">
+                                      {isDivine ? 'Ativação' : 'Custo'}: <strong className="text-amber-600 dark:text-[#ffe082]">{spell.cost} {isDivine ? 'Fé' : 'PM'}</strong>
+                                      {differs && (
+                                        <span
+                                          className="material-symbols-outlined text-xs text-amber-500"
+                                          title={getSpellCostRuleMessage(spell, suggested)}
+                                        >
+                                          warning
+                                        </span>
+                                      )}
+                                    </span>
+                                  );
+                                })()}
                                 {spell.range && <span>Alcance: <strong className="text-on-surface">{spell.range}</strong></span>}
                                 {spell.duration && <span>Dur: <strong className="text-on-surface">{spell.duration}</strong></span>}
                               </div>
@@ -10956,7 +11252,7 @@ export default function CharacterEditorView({
         description="Você tem certeza que deseja apagar este feitiço do grimório? Essa ação não pode ser desfeita."
         itemPreview={
           spellToDelete ? (
-            <span className="font-mono text-sm text-primary font-bold">
+            <span className="font-mono text-sm text-error font-bold">
               {spellToDelete.name}
             </span>
           ) : undefined
@@ -11216,6 +11512,14 @@ export default function CharacterEditorView({
                           }
                         }
 
+                        if (enhancementModalType === 'POSITIVO') {
+                          const blocked = getExclusiveMagicEnhancement(editedChar.aprimoramentosPositivos);
+                          if (blocked && parseEnhancementLevel([nameToSave], blocked) > 0) {
+                            toast.error(`${blocked} é incompatível com ${blocked === PONTOS_DE_FE ? PODERES_MAGICOS : PONTOS_DE_FE}.`);
+                            return;
+                          }
+                        }
+
                         if (nameToSave.toLowerCase().includes("familiares")) {
                           const hasPoderesMagicos = (editedChar.aprimoramentosPositivos || []).some(s =>
                             s && (s.toLowerCase().includes('poderes mágicos') || s.toLowerCase().includes('poderes magicos'))
@@ -11322,14 +11626,20 @@ export default function CharacterEditorView({
                       ).some(chosen => {
                         return chosen === item.name || chosen.startsWith(item.name + ' (') || chosen.startsWith(item.name + ' (Nível');
                       });
+                      // D2: Poderes Mágicos e Pontos de Fé são mutuamente exclusivos.
+                      const blockedMagicEnhancement = enhancementModalType === 'POSITIVO' ? getExclusiveMagicEnhancement(cleanAprimoramentosPositivos) : null;
+                      const isIncompatible = !isAlreadyChosen && blockedMagicEnhancement !== null && parseEnhancementLevel([item.name], blockedMagicEnhancement) > 0;
+                      const incompatibleWith = blockedMagicEnhancement === PONTOS_DE_FE ? PODERES_MAGICOS : PONTOS_DE_FE;
+                      const isUnavailable = isAlreadyChosen || isIncompatible;
 
                       return (
                         <button
                           type="button"
                           key={item.id}
-                          disabled={isAlreadyChosen}
+                          disabled={isUnavailable}
+                          title={isIncompatible ? `Incompatível com ${incompatibleWith}` : undefined}
                           onClick={() => {
-                            if (isAlreadyChosen) return;
+                            if (isUnavailable) return;
                             setSelectedEnhancement(item);
                             if (item.tem_niveis && item.niveis) {
                               setSelectedLevel(item.niveis[0]);
@@ -11338,19 +11648,24 @@ export default function CharacterEditorView({
                             }
                           }}
                           className={`w-full p-3 text-left border transition-all flex items-start justify-between gap-4 rounded-none ${
-                            isAlreadyChosen
+                            isUnavailable
                               ? 'border-outline-variant/10 bg-surface-container opacity-40 cursor-not-allowed'
                               : 'border-outline-variant/20 hover:border-primary/50 hover:bg-primary/5 bg-surface-container-high cursor-pointer group'
                           }`}
                         >
                           <div className="space-y-1 flex-1 min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className={`text-xs font-bold block truncate ${isAlreadyChosen ? 'text-on-surface-variant/60 dark:text-outline-variant' : 'text-on-surface group-hover:text-primary transition-colors'}`}>
+                              <span className={`text-xs font-bold block truncate ${isUnavailable ? 'text-on-surface-variant/60 dark:text-outline-variant' : 'text-on-surface group-hover:text-primary transition-colors'}`}>
                                 {item.name}
                               </span>
                               {isAlreadyChosen && (
                                 <span className="text-micro bg-outline-variant/20 text-outline px-1.5 py-0.5 rounded-sm font-sans font-bold uppercase tracking-wider shrink-0">
                                   Já Escolhido
+                                </span>
+                              )}
+                              {isIncompatible && (
+                                <span className="text-micro bg-outline-variant/20 text-outline px-1.5 py-0.5 rounded-sm font-sans font-bold uppercase tracking-wider shrink-0">
+                                  Incompatível com {incompatibleWith}
                                 </span>
                               )}
                             </div>
@@ -11365,7 +11680,7 @@ export default function CharacterEditorView({
                               </span>
                             )}
                           </div>
-                          <span className={`text-xs font-mono font-bold shrink-0 ${isAlreadyChosen ? 'text-outline-variant/50' : 'text-primary'}`}>
+                          <span className={`text-xs font-mono font-bold shrink-0 ${isUnavailable ? 'text-outline-variant/50' : 'text-primary'}`}>
                             {enhancementModalType === 'POSITIVO' ? '-' : '+'}{costDisplay} pts
                           </span>
                         </button>
@@ -12450,7 +12765,7 @@ export default function CharacterEditorView({
         title="Deletar Personagem"
         description="Você tem certeza que deseja deletar esse personagem? Essa ação não pode ser desfeita."
         itemPreview={
-          <span className="font-mono text-sm text-primary-container font-bold">
+          <span className="font-mono text-sm text-error font-bold">
             {editedChar.name || 'Personagem'}
           </span>
         }
@@ -12481,8 +12796,9 @@ export default function CharacterEditorView({
                         {Number(nextRules.pericias_mundanas) > 0 && <li>+{nextRules.pericias_mundanas} Pontos de Perícias Mundanas</li>}
                         {Number(nextRules.pericias_misticas) > 0 && <li>+{nextRules.pericias_misticas} Pontos de Perícias Místicas</li>}
                         {Number(nextRules.pv_bonus) > 0 && <li>+{nextRules.pv_bonus} PV (Vida Máxima)</li>}
-                        {Number(nextRules.pontos_magia) > 0 && <li>+{nextRules.pontos_magia} PM (Magia Máxima)</li>}
-                        {Number(nextRules.focus) > 0 && <li>+{nextRules.focus} Ponto de Focus (Grimório)</li>}
+                        {isArcane && <li>+1 PM (Magia Máxima)</li>}
+                        {isArcane && <li>+1 Ponto de Focus (Grimório)</li>}
+                        {isDivine && <li>+1 Ponto de Fé</li>}
                       </>
                     );
                   })()}

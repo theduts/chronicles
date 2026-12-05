@@ -349,6 +349,7 @@ export interface CharacterLiveStatsPayload {
   sanidadeGasto?: number;
   heroismoGasto?: number;
   magiaGasto?: number;
+  feGasto?: number;
   treasureOuro?: number;
   treasurePrata?: number;
   treasureBronze?: number;

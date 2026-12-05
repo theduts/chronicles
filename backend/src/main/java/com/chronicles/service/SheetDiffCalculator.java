@@ -49,6 +49,7 @@ public class SheetDiffCalculator {
             removeField(sp, "psi", "estadoMental");
             removeField(sp, "heroicos", "danoSofrido");
             removeField(sp, "magia", "magiaExaurida");
+            removeField(sp, "fe", "feExaurida");
         }
         stripBackpackItems(obj);
         stripArmorEquippedFlag(obj);

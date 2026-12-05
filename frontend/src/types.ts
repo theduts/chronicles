@@ -226,6 +226,8 @@ export interface Spell {
   controlar?: number;
   entender?: number;
   caminhosValores?: { [caminhoNome: string]: number };
+  /** Forma usada pela magia (D6); vale mesmo com 0 pontos nela. Ausente em magias antigas e no Feiticeiro. */
+  forma?: 'criar' | 'controlar' | 'entender';
 }
 
 export interface Note {
