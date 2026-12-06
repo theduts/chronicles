@@ -973,6 +973,36 @@ const getAttrSanityPenalty = (attrKey: keyof CharacterAttributes, char: Characte
   return 0;
 };
 
+/**
+ * Dispara `onAdded` somente quando o aprimoramento é ADICIONADO durante a edição.
+ * O estado do editor começa com uma ficha vazia (DEFAULT_NEW_CHARACTER) e a ficha real
+ * entra num efeito posterior; esse salto vazio -> carregado NÃO é uma adição e é absorvido
+ * como nova linha de base sempre que `loadedKey` (id da ficha carregada) muda.
+ */
+function useEnhancementAddedNotice(
+  list: string[] | undefined,
+  matches: (entry: string) => boolean,
+  loadedKey: string | null,
+  onAdded: () => void,
+) {
+  const baseline = useRef<{ key: string | null; has: boolean } | null>(null);
+  const matchesRef = useRef(matches);
+  matchesRef.current = matches;
+  const onAddedRef = useRef(onAdded);
+  onAddedRef.current = onAdded;
+
+  useEffect(() => {
+    const has = (list || []).some(s => !!s && matchesRef.current(s));
+    const prev = baseline.current;
+    if (!prev || prev.key !== loadedKey) {
+      baseline.current = { key: loadedKey, has };
+      return;
+    }
+    if (has && !prev.has) onAddedRef.current();
+    baseline.current = { key: loadedKey, has };
+  }, [list, loadedKey]);
+}
+
 export default function CharacterEditorView({
   characterId,
   characters,
@@ -2458,21 +2488,14 @@ export default function CharacterEditorView({
     setTempCompanionSkills(prev => [...prev, newSkill]);
   };
 
-  const hasAcertoCriticoOnMount = useRef<boolean | null>(null);
+  const loadedCharKey = loadedCharacterIdRef.current;
 
-  useEffect(() => {
-    const currentHas = (editedChar.aprimoramentosPositivos || []).some(s =>
-      s && (s.toLowerCase().includes("acerto crítico aprimorado") || s.toLowerCase().includes("acerto critico aprimorado"))
-    );
-    if (hasAcertoCriticoOnMount.current === null) {
-      hasAcertoCriticoOnMount.current = currentHas;
-      return;
-    }
-    if (currentHas && !hasAcertoCriticoOnMount.current) {
-      toast.success("Acerto Crítico Aprimorado - Identifique no inventário qual arma receberá o aprimoramento!");
-    }
-    hasAcertoCriticoOnMount.current = currentHas;
-  }, [editedChar.aprimoramentosPositivos]);
+  useEnhancementAddedNotice(
+    editedChar.aprimoramentosPositivos,
+    s => s.toLowerCase().includes("acerto crítico aprimorado") || s.toLowerCase().includes("acerto critico aprimorado"),
+    loadedCharKey,
+    () => toast.success("Acerto Crítico Aprimorado - Identifique no inventário qual arma receberá o aprimoramento!"),
+  );
 
   useEffect(() => {
     const level = getAcertoCriticoLevel(editedChar.aprimoramentosPositivos);
@@ -2508,21 +2531,12 @@ export default function CharacterEditorView({
     }
   }, [editedChar.aprimoramentosPositivos]);
 
-  const hasArmaAmuletoMagicoOnMount = useRef<boolean | null>(null);
-
-  useEffect(() => {
-    const currentHas = (editedChar.aprimoramentosPositivos || []).some(s =>
-      s && (s.toLowerCase().includes("arma ou amuleto mágico") || s.toLowerCase().includes("arma ou amuleto magico"))
-    );
-    if (hasArmaAmuletoMagicoOnMount.current === null) {
-      hasArmaAmuletoMagicoOnMount.current = currentHas;
-      return;
-    }
-    if (currentHas && !hasArmaAmuletoMagicoOnMount.current) {
-      toast.success("Arma ou Amuleto Mágico - Identifique no inventário qual arma ou item customizado receberá o aprimoramento!");
-    }
-    hasArmaAmuletoMagicoOnMount.current = currentHas;
-  }, [editedChar.aprimoramentosPositivos]);
+  useEnhancementAddedNotice(
+    editedChar.aprimoramentosPositivos,
+    s => s.toLowerCase().includes("arma ou amuleto mágico") || s.toLowerCase().includes("arma ou amuleto magico"),
+    loadedCharKey,
+    () => toast.success("Arma ou Amuleto Mágico - Identifique no inventário qual arma ou item customizado receberá o aprimoramento!"),
+  );
 
   useEffect(() => {
     const level = getArmaAmuletoMagicoLevel(editedChar.aprimoramentosPositivos);
@@ -2558,23 +2572,16 @@ export default function CharacterEditorView({
     }
   }, [editedChar.aprimoramentosPositivos]);
 
-  const hasArmaAmuletoMalditoOnMount = useRef<boolean | null>(null);
-
-  useEffect(() => {
-    const currentHas = (editedChar.aprimoramentosNegativos || []).some(s =>
-      s && (s.toLowerCase().includes("arma ou amuleto maldito") || s.toLowerCase().includes("arma ou amuleto maldit"))
-    );
-    if (hasArmaAmuletoMalditoOnMount.current === null) {
-      hasArmaAmuletoMalditoOnMount.current = currentHas;
-      return;
-    }
-    if (currentHas && !hasArmaAmuletoMalditoOnMount.current) {
+  useEnhancementAddedNotice(
+    editedChar.aprimoramentosNegativos,
+    s => s.toLowerCase().includes("arma ou amuleto maldit"),
+    loadedCharKey,
+    () => {
       toast.warning("Arma ou Amuleto Maldito - Identifique no inventário qual arma ou item customizado receberá o aprimoramento");
       setHasPendingMagicEnchant(true);
       setEditedChar(prev => ({ ...prev, has_pending_magic_enchant: true }));
-    }
-    hasArmaAmuletoMalditoOnMount.current = currentHas;
-  }, [editedChar.aprimoramentosNegativos]);
+    },
+  );
 
   useEffect(() => {
     const level = getArmaAmuletoMalditoLevel(editedChar.aprimoramentosNegativos);
@@ -2611,21 +2618,12 @@ export default function CharacterEditorView({
     }
   }, [editedChar.aprimoramentosNegativos]);
 
-  const hasArmaPreferencialOnMount = useRef<boolean | null>(null);
-
-  useEffect(() => {
-    const currentHas = (editedChar.aprimoramentosPositivos || []).some(s =>
-      s && (s.toLowerCase().includes("arma preferencial") || s.toLowerCase() === "arma_preferencial")
-    );
-    if (hasArmaPreferencialOnMount.current === null) {
-      hasArmaPreferencialOnMount.current = currentHas;
-      return;
-    }
-    if (currentHas && !hasArmaPreferencialOnMount.current) {
-      toast.success("Arma preferêncial: Identifique no inventário qual arma receberá o aprimoramento.");
-    }
-    hasArmaPreferencialOnMount.current = currentHas;
-  }, [editedChar.aprimoramentosPositivos]);
+  useEnhancementAddedNotice(
+    editedChar.aprimoramentosPositivos,
+    s => s.toLowerCase().includes("arma preferencial") || s.toLowerCase() === "arma_preferencial",
+    loadedCharKey,
+    () => toast.success("Arma preferêncial: Identifique no inventário qual arma receberá o aprimoramento."),
+  );
 
   useEffect(() => {
     const hasAP = hasArmaPreferencialEnhancement(editedChar.aprimoramentosPositivos);
@@ -2645,26 +2643,15 @@ export default function CharacterEditorView({
     }
   }, [editedChar.aprimoramentosPositivos]);
 
-  const hasAcuideArmaOnMount = useRef<boolean | null>(null);
-
-  useEffect(() => {
-    const currentHas = (editedChar.aprimoramentosPositivos || []).some(s =>
-      s && (
-        s.toLowerCase().includes("acuide com arma") ||
-        s.toLowerCase().includes("acuidade com arma") ||
-        s.toLowerCase() === "acuide_arma" ||
-        s.toLowerCase() === "acuidade_arma"
-      )
-    );
-    if (hasAcuideArmaOnMount.current === null) {
-      hasAcuideArmaOnMount.current = currentHas;
-      return;
-    }
-    if (currentHas && !hasAcuideArmaOnMount.current) {
-      toast.success("Acuide com Arma - Identifique no inventário qual arma receberá o aprimoramento.");
-    }
-    hasAcuideArmaOnMount.current = currentHas;
-  }, [editedChar.aprimoramentosPositivos]);
+  useEnhancementAddedNotice(
+    editedChar.aprimoramentosPositivos,
+    s => {
+      const l = s.toLowerCase();
+      return l.includes("acuide com arma") || l.includes("acuidade com arma") || l === "acuide_arma" || l === "acuidade_arma";
+    },
+    loadedCharKey,
+    () => toast.success("Acuide com Arma - Identifique no inventário qual arma receberá o aprimoramento."),
+  );
 
   useEffect(() => {
     const hasAcuide = hasAcuideArmaEnhancement(editedChar.aprimoramentosPositivos);
@@ -2684,24 +2671,12 @@ export default function CharacterEditorView({
     }
   }, [editedChar.aprimoramentosPositivos]);
 
-  const hasBibliotecaOnMount = useRef<boolean | null>(null);
-
-  useEffect(() => {
-    const currentHas = (editedChar.aprimoramentosPositivos || []).some(s =>
-      s && (
-        s.toLowerCase().includes("biblioteca") ||
-        s.toLowerCase() === "biblioteca"
-      )
-    );
-    if (hasBibliotecaOnMount.current === null) {
-      hasBibliotecaOnMount.current = currentHas;
-      return;
-    }
-    if (currentHas && !hasBibliotecaOnMount.current) {
-      toast.success("Biblioteca - Você pode escolher mais de um subgrupo de conhecimento nas perícias Ciências Proibidas, Ciências e Conhecimentos.");
-    }
-    hasBibliotecaOnMount.current = currentHas;
-  }, [editedChar.aprimoramentosPositivos]);
+  useEnhancementAddedNotice(
+    editedChar.aprimoramentosPositivos,
+    s => s.toLowerCase().includes("biblioteca"),
+    loadedCharKey,
+    () => toast.success("Biblioteca - Você pode escolher mais de um subgrupo de conhecimento nas perícias Ciências Proibidas, Ciências e Conhecimentos."),
+  );
 
   useEffect(() => {
     const bibLevel = getBibliotecaLevel(editedChar.aprimoramentosPositivos);
