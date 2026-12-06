@@ -8,3 +8,8 @@ springdoc:
     enabled: false
   swagger-ui:
     enabled: false
+
+chronicles:
+  mail:
+    # O link de redefinição é um segredo: em produção nunca vai para o log
+    log-links: false

@@ -268,7 +268,7 @@ export interface User {
   role: 'player' | 'dm' | string;
 }
 
-export type ActiveScreen = 'login' | 'signup' | 'dashboard' | 'characters' | 'character_editor' | 'notes' | 'settings' | 'chronicles' | 'npcs' | 'bestiary' | 'campaigns' | 'campaign_history';
+export type ActiveScreen = 'login' | 'signup' | 'forgot_password' | 'reset_password' | 'dashboard' | 'characters' | 'character_editor' | 'notes' | 'settings' | 'chronicles' | 'npcs' | 'bestiary' | 'campaigns' | 'campaign_history';
 
 export type ReviewTicketStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 export type ReviewTicketType = 'ENTRY' | 'EDIT';

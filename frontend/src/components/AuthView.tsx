@@ -5,18 +5,23 @@ import { api } from '../services/api';
 import { useAppStore } from '../store/useAppStore';
 import { validateUsername, USERNAME_MAX_LENGTH } from '../utils/usernamePolicy';
 import { PasswordStrengthMeter } from './common/PasswordStrengthMeter';
+import AuthShell from './auth/AuthShell';
+import ForgotPasswordForm from './auth/ForgotPasswordForm';
+
+export type AuthTab = 'login' | 'signup' | 'forgot';
 
 interface AuthViewProps {
   onLoginSuccess?: (userName: string, email: string, role: 'player' | 'dm') => void;
-  initialTab?: 'login' | 'signup';
-  onNavigateTab?: (tab: 'login' | 'signup') => void;
+  initialTab?: AuthTab;
+  onNavigateTab?: (tab: AuthTab) => void;
 }
 
 export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavigateTab }: AuthViewProps) {
-  const [isLoginTab, setIsLoginTab] = useState(initialTab === 'login');
+  const [tab, setTab] = useState<AuthTab>(initialTab);
+  const isLoginTab = tab === 'login';
 
   useEffect(() => {
-    setIsLoginTab(initialTab === 'login');
+    setTab(initialTab);
   }, [initialTab]);
 
   const [email, setEmail] = useState('');
@@ -103,6 +108,12 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
     },
   });
 
+  const goToLogin = () => {
+    setErrorMessage(null);
+    setTab('login');
+    if (onNavigateTab) onNavigateTab('login');
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
@@ -144,30 +155,17 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
   };
 
   return (
-    <div className="relative min-h-screen w-full flex items-center justify-center overflow-hidden bg-background text-on-surface select-none transition-colors duration-300">
-      <div className="noise-overlay"></div>
-      {/* Auth Card viewport spacer */}
-      <main className="relative z-20 w-full max-w-[420px] px-8 py-12 flex flex-col justify-center gap-10 min-h-screen">
-        
-        {/* Brand Header */}
-        <div className="flex flex-col items-center">
-          <img
-            src="/images/logo%20v2.webp"
-            alt="Logo"
-            className="w-32 max-w-[160px] md:max-w-[180px] h-auto object-contain mb-4"
-          />
-          <h1 className="font-serif text-4xl lg:text-5xl text-primary font-bold tracking-[0.25em] uppercase text-center leading-none">
-            Chronicles
-          </h1>
-        </div>
-
-        {errorMessage && (
+    <AuthShell>
+        {tab !== 'forgot' && errorMessage && (
           <div className="bg-red-900/40 border border-primary text-red-200 px-4 py-3 text-xs rounded font-sans tracking-wider">
             {errorMessage}
           </div>
         )}
 
-        {isLoginTab ? (
+        {tab === 'forgot' ? (
+          /* ================= FORGOT PASSWORD ================= */
+          <ForgotPasswordForm onBackToLogin={goToLogin} />
+        ) : isLoginTab ? (
           /* ================= LOGIN FORM ================= */
           <form onSubmit={handleSubmit} className="space-y-6">
             <div className="flex flex-col gap-2">
@@ -201,7 +199,11 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
                 </label>
                 <button
                   type="button"
-                  onClick={() => alert('Sussurre as palavras de restauração ao mestre do jogo.')}
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setTab('forgot');
+                    if (onNavigateTab) onNavigateTab('forgot');
+                  }}
                   className="font-sans text-micro font-bold text-outline hover:text-primary transition-colors uppercase tracking-wider bg-transparent border-none"
                 >
                   Esqueci minha senha
@@ -351,13 +353,24 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
 
         {/* Footer switcher tabs */}
         <div className="pt-6 border-t border-outline-variant/30 text-center">
-          {isLoginTab ? (
+          {tab === 'forgot' ? (
+            <p className="font-sans text-xs text-on-surface-variant/80">
+              Lembrou a senha?{' '}
+              <button
+                type="button"
+                onClick={goToLogin}
+                className="text-primary hover:underline font-bold transition-all ml-1 cursor-pointer bg-transparent border-none font-serif text-sm inline-block"
+              >
+                Voltar ao login
+              </button>
+            </p>
+          ) : isLoginTab ? (
             <p className="font-sans text-xs text-on-surface-variant/80">
               Ainda não foi iniciado?{' '}
               <button
                 type="button"
                 onClick={() => {
-                  setIsLoginTab(false);
+                  setTab('signup');
                   setEmail('');
                   setPassword('');
                   if (onNavigateTab) onNavigateTab('signup');
@@ -373,7 +386,7 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
               <button
                 type="button"
                 onClick={() => {
-                  setIsLoginTab(true);
+                  setTab('login');
                   setEmail('');
                   setPassword('');
                   if (onNavigateTab) onNavigateTab('login');
@@ -385,7 +398,6 @@ export default function AuthView({ onLoginSuccess, initialTab = 'login', onNavig
             </p>
           )}
         </div>
-      </main>
-    </div>
+    </AuthShell>
   );
 }

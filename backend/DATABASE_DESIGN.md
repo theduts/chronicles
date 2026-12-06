@@ -28,8 +28,9 @@ Fonte da verdade: `backend/src/main/resources/db/migration/`. **Toda alteração
 | V17 | `V17__account_deletion_constraints_and_rate_limit.sql` | Ajuste de FKs em `character_review_tickets` (`player_id ON DELETE CASCADE`, `reviewer_id ON DELETE SET NULL`) e nova tabela `account_deletion_attempts` (rate limiting progressivo de exclusão de conta). Ver seção 20. |
 | V18 | `V18__user_identity_hardening.sql` | Unicidade case-insensitive de `users.username` (`ux_users_username_lower`, removendo `idx_users_username`), deduplicação determinística prévia e novas colunas `token_version`, `password_changed_at` e `username_renamed_at`. Ver seção 21. |
 | V19 | `V19__credential_change_attempts.sql` | Nova tabela `credential_change_attempts` (rate limiting por usuário e tipo `PASSWORD_CHECK`, `EMAIL_CHANGE`, `USERNAME_CHANGE`). Ver seção 22. |
+| V22 | `V22__password_reset_tokens.sql` | Nova tabela `password_reset_tokens` (hash SHA-256 do token de redefinição de senha, uso único, validade de 30 min). Os contadores do fluxo reaproveitam `login_attempts`. Ver seção 23. |
 
-> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V19** estão consolidados nas seções 14–22 e nas notas "Atualizado em Vx" de cada seção.
+> As seções 1–12 abaixo descrevem o desenho original; os **deltas das migrations V4–V22** estão consolidados nas seções 14–22 e nas notas "Atualizado em Vx" de cada seção.
 
 ---
 
@@ -972,6 +973,32 @@ CREATE INDEX idx_credential_change_attempts_last_attempt_at
 ```
 
 
+---
 
+## 23. Tokens de Redefinição de Senha (Migration V22)
 
+Ref: `decisions/recuperacao_senha.md`. A migration `V20` e a `V21` são de catálogo e seguem fora deste documento.
 
+### Decisões e Justificativas:
+1. **Só o hash do token é gravado.** O token (32 bytes aleatórios, base64url) existe apenas no e-mail. O banco guarda `token_hash` (SHA-256 em hexadecimal, 64 caracteres, `UNIQUE`), então um vazamento do banco não entrega links utilizáveis.
+2. **Uso único por exclusão.** Consumir (`DELETE ... WHERE token_hash = ? AND expires_at > now()`) é atômico: de duas requisições concorrentes com o mesmo token só uma apaga a linha. Por isso não há coluna `used_at`. Token invalidado (novo pedido, troca de e-mail ou de senha, reset concluído) também é apagado.
+3. **Só o último link vale.** Um novo pedido apaga os tokens anteriores da conta na mesma transação, com a linha de `users` travada (`FOR UPDATE`) para que pedidos simultâneos não deixem dois links válidos.
+4. **FK para `users` com `ON DELETE CASCADE`.** Ao contrário das tabelas de tentativas, aqui há dado que pertence ao usuário e some com ele (inclusive na exclusão de conta). Expirados sem uso são removidos pelo `PasswordResetTokenCleanupJob` (1 dia após o vencimento).
+5. **Sem tabela de contadores própria.** Os limites do fluxo (por IP, por identificador, por conta e global por dia) reaproveitam `login_attempts` com chaves sentinela que começam com `#pwreset:` na coluna `ip_address` (o login escapa identificadores que começam com `#`, então não há colisão). O identificador digitado entra como hash SHA-256, para a tabela não guardar e-mails de quem pediu redefinição. A limpeza é a do `LoginAttemptCleanupJob`.
+
+### DDL Aprovado:
+```sql
+CREATE TABLE password_reset_tokens (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL,
+    token_hash VARCHAR(64) NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_password_reset_tokens_token_hash UNIQUE (token_hash),
+    CONSTRAINT fk_password_reset_tokens_user
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_password_reset_tokens_user_id ON password_reset_tokens (user_id);
+CREATE INDEX idx_password_reset_tokens_expires_at ON password_reset_tokens (expires_at);
+```

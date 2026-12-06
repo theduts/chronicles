@@ -6,6 +6,8 @@ export const ROUTE_MAP: Record<string, ActiveScreen> = {
   '/login': 'login',
   '/cadastro': 'signup',
   '/signup': 'signup',
+  '/esqueci-minha-senha': 'forgot_password',
+  '/redefinir-senha': 'reset_password',
   '/historia': 'dashboard',
   '/dashboard': 'dashboard',
   '/cronicas': 'chronicles',
@@ -25,6 +27,8 @@ export const ROUTE_MAP: Record<string, ActiveScreen> = {
 export const SCREEN_TO_ROUTE: Record<ActiveScreen, string> = {
   login: '/login',
   signup: '/cadastro',
+  forgot_password: '/esqueci-minha-senha',
+  reset_password: '/redefinir-senha',
   dashboard: '/historia',
   chronicles: '/cronicas',
   campaign_history: '/cronicas/historia_campanha',
@@ -36,6 +40,9 @@ export const SCREEN_TO_ROUTE: Record<ActiveScreen, string> = {
   notes: '/anotacoes',
   settings: '/configuracoes',
 };
+
+/** Telas acessíveis sem sessão. O resto cai no login. */
+const PUBLIC_SCREENS: ReadonlySet<ActiveScreen> = new Set<ActiveScreen>(['login', 'signup', 'forgot_password', 'reset_password']);
 
 export function useNavigationRouting() {
   const { user, token, activeScreen, setActiveScreen: setStoreScreen } = useAppStore();
@@ -52,7 +59,8 @@ export function useNavigationRouting() {
   useEffect(() => {
     const path = window.location.pathname.toLowerCase();
     if (!token || !user) {
-      const targetScreen = path === '/cadastro' || path === '/signup' ? 'signup' : 'login';
+      const mappedScreen = ROUTE_MAP[path];
+      const targetScreen: ActiveScreen = mappedScreen && PUBLIC_SCREENS.has(mappedScreen) ? mappedScreen : 'login';
       const targetRoute = SCREEN_TO_ROUTE[targetScreen];
       if (window.location.pathname !== targetRoute) {
         window.history.replaceState({ screen: targetScreen }, '', targetRoute);
@@ -61,7 +69,9 @@ export function useNavigationRouting() {
         setStoreScreen(targetScreen);
       }
     } else {
-      if (path === '/' || path === '/login' || path === '/cadastro' || path === '/signup' || !ROUTE_MAP[path]) {
+      // Quem já está logado não precisa de login, cadastro nem do pedido de link. A tela de redefinição continua
+      // acessível: o link do e-mail pode ser aberto no navegador onde há outra sessão.
+      if (path === '/' || path === '/login' || path === '/cadastro' || path === '/signup' || path === '/esqueci-minha-senha' || !ROUTE_MAP[path]) {
         window.history.replaceState({ screen: 'dashboard' }, '', '/historia');
         setStoreScreen('dashboard');
       } else {

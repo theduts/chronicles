@@ -87,6 +87,8 @@ Get-Content ..\.env | Where-Object { $_ -notmatch '^\s*#' -and $_ -match '=' } |
 ```
 O Flyway aplicará as migrações automaticamente no banco de dados e o Swagger estará acessível em `http://localhost:8080/swagger-ui.html`.
 
+**Recuperação de senha por e-mail (opcional em desenvolvimento).** Preencha as variáveis `MAIL_*` e `APP_FRONTEND_URL` do `.env` (veja os detalhes e o uso de senha de app do Gmail em [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)). Sem elas o backend sobe normalmente: o pedido de redefinição funciona e o link aparece no log do backend (`[PasswordReset] link de redefinição ...`), sem enviar e-mail. Para ver o e-mail de verdade sem usar o Gmail, aponte `MAIL_HOST` para um servidor SMTP de teste local (como o Mailpit, `MAIL_PORT=1025`). Atenção: o STARTTLS é obrigatório na configuração padrão, então um SMTP de teste sem TLS exige `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_REQUIRED=false` e `SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE=false`.
+
 #### 2. Frontend (React + Vite)
 ```bash
 cd frontend

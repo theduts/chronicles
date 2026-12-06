@@ -44,6 +44,22 @@ spring:
       max-file-size: 5MB
       max-request-size: 10MB
 
+  # SMTP (recuperação de senha, decisions/recuperacao_senha.md). Sem MAIL_HOST/MAIL_USER a aplicação sobe
+  # normalmente e o EmailService só registra que não enviou. Gmail: MAIL_PASSWORD é uma senha de app.
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USER:}
+    password: ${MAIL_PASSWORD:}
+    default-encoding: UTF-8
+    properties:
+      "[mail.smtp.auth]": true
+      "[mail.smtp.starttls.enable]": true
+      "[mail.smtp.starttls.required]": true
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 10000
+      "[mail.smtp.writetimeout]": 10000
+
 # MinIO / Storage configuration
 minio:
   url: ${MINIO_URL:${MINIO_ENDPOINT:http://localhost:9000}}
@@ -78,6 +94,10 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    # Uma falha do SMTP não pode derrubar o /actuator/health (e o healthcheck do deploy com ele)
+    mail:
+      enabled: false
 
 # SpringDoc OpenAPI configuration
 springdoc:
@@ -98,6 +118,24 @@ security:
 
 # AI Assistant stateless proxy configuration (BYOK)
 chronicles:
+  # URL do frontend: base do link de redefinição de senha enviado por e-mail
+  app:
+    frontend-url: ${APP_FRONTEND_URL:http://localhost:4000}
+  mail:
+    from-address: ${MAIL_FROM_ADDRESS:}
+    from-name: ${MAIL_FROM_NAME:Chronicles Support}
+    # false = envia na própria thread da requisição (usado só nos testes)
+    async: ${MAIL_ASYNC:true}
+    # Sem SMTP configurado, escreve o link no log para testar o fluxo em desenvolvimento (o perfil prod desliga)
+    log-links: ${MAIL_LOG_LINKS:true}
+  password-reset:
+    # Pedidos de redefinição: por IP (responde 429) e por identificador/conta (silencioso, resposta neutra)
+    ip-request-limit-per-hour: ${PASSWORD_RESET_IP_REQUEST_LIMIT:20}
+    account-request-limit-per-hour: ${PASSWORD_RESET_ACCOUNT_REQUEST_LIMIT:5}
+    # Teto global de e-mails de redefinição por dia, abaixo do limite diário do Gmail
+    global-daily-limit: ${PASSWORD_RESET_GLOBAL_DAILY_LIMIT:300}
+    # Envio da nova senha (POST /reset-password) por IP
+    ip-confirm-limit-per-hour: ${PASSWORD_RESET_IP_CONFIRM_LIMIT:20}
   ai:
     connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:5000}
     read-timeout-ms: ${AI_READ_TIMEOUT_MS:50000}

@@ -9,6 +9,7 @@ import com.chronicles.dto.account.RevokeSessionsRequest;
 import com.chronicles.dto.auth.AuthResponse;
 import com.chronicles.dto.auth.UserSessionResponse;
 import com.chronicles.exception.RateLimitedActionException;
+import com.chronicles.repository.PasswordResetTokenRepository;
 import com.chronicles.repository.UserRepository;
 import com.chronicles.security.JwtService;
 import com.chronicles.validation.PasswordPolicyValidator;
@@ -43,6 +44,7 @@ public class AccountSettingsService {
     private final PasswordPolicyValidator passwordPolicyValidator;
     private final JwtService jwtService;
     private final CredentialChangeRateLimitService rateLimitService;
+    private final PasswordResetTokenRepository passwordResetTokenRepository;
     private final TransactionTemplate transactionTemplate;
     private final Clock clock;
 
@@ -86,6 +88,8 @@ public class AccountSettingsService {
             }
             user.setEmail(normalizedNewEmail);
             userRepository.saveAndFlush(user);
+            // Um link de redefinição pedido para o e-mail antigo não pode mais valer
+            passwordResetTokenRepository.deleteAllByUserId(userId);
             return issueTokenAfterRevocation(userId);
         });
 
@@ -112,6 +116,8 @@ public class AccountSettingsService {
             user.setPasswordHash(newHash);
             user.setPasswordChangedAt(clock.instant());
             userRepository.saveAndFlush(user);
+            // A senha mudou por outro caminho: links de redefinição pendentes deixam de valer
+            passwordResetTokenRepository.deleteAllByUserId(userId);
             return issueTokenAfterRevocation(userId);
         });
 

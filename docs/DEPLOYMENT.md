@@ -76,6 +76,11 @@ npm run dev
 | `MINIO_ACCESS_KEY` | Sim | *Nenhum (definir via .env / env var)* | Access Key do MinIO / bucket S3 (ex: `minioadmin` no compose local). |
 | `MINIO_SECRET_KEY` | Sim | *Nenhum (definir via .env / env var)* | Secret Key do MinIO / bucket S3 (ex: `minioadmin` no compose local). |
 | `MINIO_BUCKET_NAME` | Não | `chronicles` | Nome do bucket para armazenamento de mídias. |
+| `MAIL_HOST` / `MAIL_PORT` | Para a recuperação de senha | *vazio* / `587` | Servidor SMTP (STARTTLS obrigatório). Gmail: `smtp.gmail.com` e `587`. Sem `MAIL_HOST` e `MAIL_USER` a aplicação sobe normalmente, mas nenhum e-mail sai. |
+| `MAIL_USER` / `MAIL_PASSWORD` | Para a recuperação de senha | *vazio* | Credenciais do SMTP. No Gmail, `MAIL_PASSWORD` é uma **senha de app** (exige verificação em duas etapas), não a senha da conta. |
+| `MAIL_FROM_ADDRESS` / `MAIL_FROM_NAME` | Não | *`MAIL_USER`* / `Chronicles Support` | Remetente dos e-mails. No Gmail o endereço precisa ser a própria conta (ou um alias verificado em "Enviar como"), senão o Gmail o reescreve. |
+| `APP_FRONTEND_URL` | Sim | `http://localhost:4000` | URL pública do frontend, base do link de redefinição de senha enviado por e-mail. Em produção, o endereço real (que também deve estar em `CORS_ALLOWED_ORIGINS`). |
+| `MAIL_LOG_LINKS` | Não | `true` (o perfil `prod` força `false`) | Sem SMTP configurado, escreve o link de redefinição no log para testar o fluxo. O link é um segredo: nunca ativar em produção. |
 | `VITE_API_URL` | Sim (no build) | `http://localhost:8080` | URL base do backend. **Bakeada no build do frontend** pelo Vite. |
 | `VITE_MEDIA_PUBLIC_BASE_URL` | Sim (no build) | *Nenhum* | Deve ser igual a `MEDIA_PUBLIC_BASE_URL` do backend. **Bakeada no build do frontend** pelo Vite; mudar exige rebuild. Sem ela, excluir/substituir imagem após recarregar a página não libera quota. |
 

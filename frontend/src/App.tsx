@@ -10,6 +10,7 @@ import { useCharacterMutations } from './hooks/useCharacterMutations';
 import { useNoteMutations } from './hooks/useNoteMutations';
 import Sidebar from './components/Sidebar';
 import AuthView from './components/AuthView';
+import ResetPasswordView from './components/ResetPasswordView';
 import DashboardView from './components/DashboardView';
 import CharactersListView from './components/CharactersListView';
 import CharacterEditorView from './components/CharacterEditorView';
@@ -492,6 +493,16 @@ function MainApp() {
     setActiveScreen('login');
   };
 
+  // Senha redefinida pelo link do e-mail: o servidor já encerrou todas as sessões da conta. Limpa também uma
+  // sessão local antiga e troca a entrada do histórico (voltar não deve reabrir o link, que já foi usado).
+  const handlePasswordResetDone = () => {
+    setCampaigns([]);
+    logout();
+    setActiveScreen('login', false);
+    window.history.replaceState({ screen: 'login' }, '', '/login');
+    toast.success('Senha redefinida. Entre com a nova senha.');
+  };
+
   const handleAccountDeleted = () => {
     const deletedUserId = user?.id ?? null;
     clearUserAiConfig(deletedUserId);
@@ -557,12 +568,28 @@ function MainApp() {
     role: userRole,
   } : null;
 
+  // O link de redefinição de senha abre com ou sem sessão (o e-mail pode ser aberto num navegador já logado)
+  if (activeScreen === 'reset_password') {
+    return (
+      <ResetPasswordView
+        onSuccess={handlePasswordResetDone}
+        onRequestNewLink={() => {
+          if (user) {
+            handleLogout();
+          }
+          setActiveScreen('forgot_password');
+        }}
+        onBackToLogin={() => setActiveScreen(user ? 'dashboard' : 'login')}
+      />
+    );
+  }
+
   // If unauthorized, showcase Login/Signup
   if (!user || !currentUserSafe) {
     return (
       <AuthView
-        initialTab={activeScreen === 'signup' ? 'signup' : 'login'}
-        onNavigateTab={(tab) => setActiveScreen(tab)}
+        initialTab={activeScreen === 'signup' ? 'signup' : activeScreen === 'forgot_password' ? 'forgot' : 'login'}
+        onNavigateTab={(tab) => setActiveScreen(tab === 'forgot' ? 'forgot_password' : tab)}
         onLoginSuccess={handleLoginSuccess}
       />
     );
