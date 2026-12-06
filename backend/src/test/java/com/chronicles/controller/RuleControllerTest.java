@@ -29,7 +29,11 @@ class RuleControllerTest {
                 .andExpect(jsonPath("$.niveis_personagem", notNullValue()))
                 .andExpect(jsonPath("$.niveis_personagem.1.exp_necessaria").value(0))
                 .andExpect(jsonPath("$.niveis_personagem.2.exp_necessaria").value(5))
-                .andExpect(jsonPath("$.niveis_personagem.2.pericias").value(35))
+                .andExpect(jsonPath("$.niveis_personagem.1.pericias_mundanas").value(0))
+                .andExpect(jsonPath("$.niveis_personagem.2.pericias_mundanas").value(25))
+                .andExpect(jsonPath("$.niveis_personagem.2.pericias_misticas").value(10))
+                .andExpect(jsonPath("$.niveis_personagem.2.pericias").doesNotExist())
+                .andExpect(jsonPath("$.niveis_personagem.2.exp_necessaria").value(5))
                 .andExpect(jsonPath("$.niveis_montaria", notNullValue()))
                 .andExpect(jsonPath("$.niveis_familiar", notNullValue()))
                 .andExpect(jsonPath("$.niveis_companheiro", notNullValue()));

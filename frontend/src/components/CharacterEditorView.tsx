@@ -39,6 +39,12 @@ import {
   validateFocusAllocation,
   getExclusiveMagicEnhancement,
 } from '../utils/magicRules';
+import {
+  SKILL_LEVEL1_MAX_SPENT,
+  getLevelSkillPoints,
+  getAccumulatedLevelSkillPoints,
+  getSkillCapViolations,
+} from '../utils/skillRules';
 import { useAppStore } from '../store/useAppStore';
 import { queryClient } from '../queryClient';
 import { Trash2, Shirt, PawPrint, TrendingUp, BookOpen, BookMarked, Download, Edit, Unlock, Lock } from 'lucide-react';
@@ -630,6 +636,12 @@ const calculateFamiliarSkillBonus = (
   
   return 0;
 };
+
+/** Perícia que o Bardo recebe ao escolher a classe (decisão do projeto, base no Cap. 9, L198). */
+const BARDO_ARTES_GROUP = 'Artes';
+const BARDO_ARTES_SUBGROUP = 'Instrumentos Musicais';
+/** Pontos de perícia colocados em Artes por padrão (descontados do total). */
+const BARDO_ARTES_POINTS = 30;
 
 const getRacialFreePointsForSkill = (
   skillGroup: string,
@@ -1318,21 +1330,21 @@ export default function CharacterEditorView({
   });
   const DEFAULT_LEVELUP_RULES = {
     "niveis_personagem": {
-      "1": { "exp_necessaria": 0, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 0, "pontos_magia": 0, "focus": 0 },
-      "2": { "exp_necessaria": 5, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "3": { "exp_necessaria": 15, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "4": { "exp_necessaria": 30, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "5": { "exp_necessaria": 50, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "6": { "exp_necessaria": 80, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "7": { "exp_necessaria": 120, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "8": { "exp_necessaria": 180, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "9": { "exp_necessaria": 250, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "10": { "exp_necessaria": 400, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "11": { "exp_necessaria": 550, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "12": { "exp_necessaria": 800, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "13": { "exp_necessaria": 1100, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "14": { "exp_necessaria": 1600, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias": 35, "pontos_magia": 1, "focus": 1 },
-      "15": { "exp_necessaria": 2200, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias": 35, "pontos_magia": 1, "focus": 1 }
+      "1": { "exp_necessaria": 0, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 0, "pericias_misticas": 0, "pontos_magia": 0, "focus": 0 },
+      "2": { "exp_necessaria": 5, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "3": { "exp_necessaria": 15, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "4": { "exp_necessaria": 30, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "5": { "exp_necessaria": 50, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "6": { "exp_necessaria": 80, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "7": { "exp_necessaria": 120, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "8": { "exp_necessaria": 180, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "9": { "exp_necessaria": 250, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "10": { "exp_necessaria": 400, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "11": { "exp_necessaria": 550, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "12": { "exp_necessaria": 800, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "13": { "exp_necessaria": 1100, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "14": { "exp_necessaria": 1600, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 1, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 },
+      "15": { "exp_necessaria": 2200, "pv_bonus": 1, "atributos": 1, "aprimoramentos": 0, "pericias_mundanas": 25, "pericias_misticas": 10, "pontos_magia": 1, "focus": 1 }
     }
   };
 
@@ -3401,9 +3413,15 @@ export default function CharacterEditorView({
   })(rulesToUse) : null;
   const isReadyToLevelUp = xpNeededForNext !== null && (Number(editedChar.xp) || 0) >= xpNeededForNext;
 
+  // Conjurador (Poderes Mágicos ou Pontos de Fé) evolui pelo método místico; os demais, pelo mundano (Cap. 5, L413–414).
+  const isMagicUserForSkills = getMagicProfile({
+    poderesMagicosLevel: parseEnhancementLevel(cleanAprimoramentosPositivos, PODERES_MAGICOS),
+    pontosFeLevel: parseEnhancementLevel(cleanAprimoramentosPositivos, PONTOS_DE_FE),
+  }) !== 'nenhum';
+
   let extraAtributos = 0;
   let extraAprimoramentos = 0;
-  let extraPericias = 0;
+  const extraPericias = getAccumulatedLevelSkillPoints(rulesToUse, currentL, isMagicUserForSkills);
   let extraPvBonus = 0;
 
   if (rulesToUse) {
@@ -3412,10 +3430,6 @@ export default function CharacterEditorView({
       if (levelData) {
         extraAtributos += Number(levelData.atributos) || 0;
         extraAprimoramentos += Number(levelData.aprimoramentos) || 0;
-        const levelPericias = levelData.pericias !== undefined 
-          ? (Number(levelData.pericias) || 0) 
-          : ((Number(levelData.pericias_mundanas) || 0) + (Number(levelData.pericias_misticas) || 0));
-        extraPericias += levelPericias;
         extraPvBonus += Number(levelData.pv_bonus) || 0;
       }
     }
@@ -3470,6 +3484,7 @@ export default function CharacterEditorView({
 
   const allowedSkillsPoints = calculatedPointsMax + extraPericias;
   const remainingSkillsPoints = allowedSkillsPoints - totalSpentSkillsPoints;
+  const skillCapViolations = getSkillCapViolations(editedChar.skills, currentL);
 
   // Companion Diff variables
   const isReviewMode = !!(userRole === 'dm' && originalChar && originalChar.isPendingDMReview);
@@ -3798,6 +3813,10 @@ export default function CharacterEditorView({
       errors.push('skills_points');
     }
 
+    if (skillCapViolations.length > 0) {
+      errors.push('skills_cap');
+    }
+
     if (errors.length > 0) {
       setValidationErrors(errors);
       setShakeSave(true);
@@ -3836,6 +3855,12 @@ export default function CharacterEditorView({
 
       if (remainingSkillsPoints < 0) {
         missingLabels.push("Saldo de Perícias Negativo");
+      }
+
+      if (skillCapViolations.length > 0) {
+        missingLabels.push(
+          `No 1º nível, nenhuma perícia passa de ${SKILL_LEVEL1_MAX_SPENT} pontos gastos (${skillCapViolations.map(v => `${v.label}: ${v.spent}`).join('; ')})`
+        );
       }
 
       toast.error(`Corrija os campos para salvar: ${missingLabels.join(', ')}`);
@@ -5938,6 +5963,55 @@ export default function CharacterEditorView({
       return prev;
     });
   }, [editedChar.classKit, editedChar.isMagic, isLocked]);
+
+  // Bardo: ao escolher a classe, já entra Artes (Instrumentos Musicais) com 30 pontos de perícia.
+  // Não trava nada: o usuário pode alterar o valor, trocar o subgrupo ou remover a perícia.
+  const prevClassForArtesRef = useRef<string | null>(null);
+  useEffect(() => {
+    const classLower = (editedChar.classKit || '').toLowerCase().trim();
+    const prevClass = prevClassForArtesRef.current;
+    prevClassForArtesRef.current = classLower;
+
+    if (isLocked || classLower !== 'bardo') return;
+    // Só quando acabou de virar Bardo (não vale ao abrir uma ficha que já era de Bardo).
+    if (prevClass === null || prevClass === 'bardo') return;
+
+    const alreadyHas = (editedChar.skills || []).some(s =>
+      (s.group || '').toLowerCase().trim() === BARDO_ARTES_GROUP.toLowerCase() &&
+      (s.chosenSubgroup || '').toLowerCase().trim() === BARDO_ARTES_SUBGROUP.toLowerCase()
+    );
+    if (alreadyHas) return;
+
+    const freePoints = getRacialFreePointsForSkill(BARDO_ARTES_GROUP, BARDO_ARTES_SUBGROUP, editedChar.race, racasData);
+    const targetGasto = freePoints + BARDO_ARTES_POINTS;
+    const meta = mockPericias.find(p => (p?.nome || '').toLowerCase().trim() === BARDO_ARTES_GROUP.toLowerCase());
+    const subgrupos = Array.isArray(meta?.subgrupos) && meta.subgrupos.length > 0
+      ? meta.subgrupos
+      : [{ nome: BARDO_ARTES_SUBGROUP, atributo_subgrupo: 'DEX' }];
+    setEditedChar(prev => ({
+      ...prev,
+      skills: [
+        ...(prev.skills || []),
+        {
+          group: BARDO_ARTES_GROUP,
+          atributo: 0,
+          gasto: targetGasto,
+          total: '',
+          baseAttr: (meta?.atributo_base || 'INT').toLowerCase(),
+          parentSkillName: BARDO_ARTES_GROUP,
+          subgrupos,
+          chosenSubgroup: BARDO_ARTES_SUBGROUP,
+          requer_ataque_defesa: false,
+          isCustomBuild: false,
+          sliderVal: 50,
+          pointsToInsert: targetGasto,
+          atkGasto: 0,
+          defGasto: 0,
+          pontosGratis: freePoints,
+        },
+      ],
+    }));
+  }, [editedChar.classKit, isLocked]);
 
   return (
     <div className="space-y-8 pb-32 max-w-7xl mx-auto px-1">
@@ -8334,6 +8408,16 @@ export default function CharacterEditorView({
             )}
 
             {/* Avisos de limite e balanceamento */}
+            {!isLocked && skillCapViolations.length > 0 && (
+              <div className="bg-surface-container/20 border border-red-500/30 text-red-400 text-micro p-2 font-medium flex items-start gap-1.5 rounded-sm mb-3">
+                <span className="material-symbols-outlined text-xs text-red-400">warning</span>
+                <span>
+                  No 1º nível, nenhuma perícia passa de {SKILL_LEVEL1_MAX_SPENT} pontos gastos (+ atributo):{' '}
+                  {skillCapViolations.map(v => `${v.label} (${v.spent})`).join(', ')}.
+                </span>
+              </div>
+            )}
+
             {!isLocked && showSkillsCapWarning && (
               <div className="bg-surface-container/20 border border-primary/30 text-primary text-micro p-2 font-medium flex items-center gap-1.5 rounded-sm mb-3 animate-pulse">
                 <span className="material-symbols-outlined text-xs text-primary">warning</span>
@@ -12125,7 +12209,7 @@ export default function CharacterEditorView({
                     const spent = Math.max(0, (Number(s.gasto) || 0) - freePoints);
                     return sum + spent;
                   }, 0);
-                  const tempRemaining = calculatedPointsMax - tempTotalSpent;
+                  const tempRemaining = allowedSkillsPoints - tempTotalSpent;
 
                   const bibliotecaLevel = getBibliotecaLevel(editedChar.aprimoramentosPositivos);
                   const maxSubgroups = getBibliotecaSubgroupLimit(bibliotecaLevel);
@@ -12137,7 +12221,7 @@ export default function CharacterEditorView({
                         <div className="flex flex-col">
                           <span className="text-micro uppercase tracking-wider text-on-surface-variant dark:text-outline-variant font-bold block">Pontos de perícia</span>
                           <span className={`text-sm font-mono font-black ${tempRemaining < 0 ? 'text-red-500 animate-pulse' : tempRemaining === 0 ? 'text-primary' : 'text-green-400'}`}>
-                            {tempRemaining}  /  {calculatedPointsMax}
+                            {tempRemaining}  /  {allowedSkillsPoints}
                           </span>
                         </div>
                         {bibliotecaLevel !== null && (
@@ -12193,7 +12277,7 @@ export default function CharacterEditorView({
                         const spent = Math.max(0, (Number(s.gasto) || 0) - freePoints);
                         return sum + spent;
                       }, 0);
-                      const tempRemaining = calculatedPointsMax - tempTotalSpent;
+                      const tempRemaining = allowedSkillsPoints - tempTotalSpent;
 
                       const isMySkillExpanded = expandedMySkill === skill.group + (skill.chosenSubgroup || '');
 
@@ -12682,7 +12766,7 @@ export default function CharacterEditorView({
                     const spent = Math.max(0, (Number(s.gasto) || 0) - freePoints);
                     return sum + spent;
                   }, 0);
-                  const tempRemaining = calculatedPointsMax - tempTotalSpent;
+                  const tempRemaining = allowedSkillsPoints - tempTotalSpent;
                   if (tempRemaining < 0) {
                     return (
                       <div className="bg-surface-container/20 border border-red-500/30 text-red-400 text-micro p-2.5 font-medium flex items-center gap-1.5 rounded-sm animate-pulse shrink-0">
@@ -12692,6 +12776,20 @@ export default function CharacterEditorView({
                     );
                   }
                   return null;
+                })()}
+
+                {(() => {
+                  const tempCapViolations = getSkillCapViolations(tempSkills, currentL);
+                  if (tempCapViolations.length === 0) return null;
+                  return (
+                    <div className="bg-surface-container/20 border border-red-500/30 text-red-400 text-micro p-2.5 font-medium flex items-start gap-1.5 rounded-sm shrink-0">
+                      <span className="material-symbols-outlined text-xs text-red-400">warning</span>
+                      <span>
+                        No 1º nível, nenhuma perícia passa de {SKILL_LEVEL1_MAX_SPENT} pontos gastos (+ atributo):{' '}
+                        {tempCapViolations.map(v => `${v.label} (${v.spent})`).join(', ')}.
+                      </span>
+                    </div>
+                  );
                 })()}
 
               </div>
@@ -12793,8 +12891,9 @@ export default function CharacterEditorView({
                       <>
                         {Number(nextRules.atributos) > 0 && <li>+{nextRules.atributos} Ponto de Atributo</li>}
                         {Number(nextRules.aprimoramentos) > 0 && <li>+{nextRules.aprimoramentos} Ponto de Aprimoramento</li>}
-                        {Number(nextRules.pericias_mundanas) > 0 && <li>+{nextRules.pericias_mundanas} Pontos de Perícias Mundanas</li>}
-                        {Number(nextRules.pericias_misticas) > 0 && <li>+{nextRules.pericias_misticas} Pontos de Perícias Místicas</li>}
+                        {getLevelSkillPoints(nextRules, isMagicUserForSkills) > 0 && (
+                          <li>+{getLevelSkillPoints(nextRules, isMagicUserForSkills)} Pontos de Perícia</li>
+                        )}
                         {Number(nextRules.pv_bonus) > 0 && <li>+{nextRules.pv_bonus} PV (Vida Máxima)</li>}
                         {isArcane && <li>+1 PM (Magia Máxima)</li>}
                         {isArcane && <li>+1 Ponto de Focus (Grimório)</li>}
