@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Character, Note } from '../types';
 import { AnimatePresence } from 'motion/react';
 import ModalOverlay from './common/ModalOverlay';
@@ -10,6 +10,7 @@ import ReviewTicketModal from './ReviewTicketModal';
 import NotificationsBox from './NotificationsBox';
 import DeleteAccountModal from './DeleteAccountModal';
 import AccountSecurityModals, { AccountSecurityModalKind } from './AccountSecurityModals';
+import AiSettingsSection from './ai/AiSettingsSection';
 
 interface SettingsViewProps {
   isOpen: boolean;
@@ -22,6 +23,7 @@ interface SettingsViewProps {
   onReviewRequest?: (campaignId: string) => void;
   reviewingCampaignId?: string | null;
   onAccountDeleted?: () => void;
+  focusSection?: 'ai' | null;
 }
 
 export default function SettingsView({
@@ -35,6 +37,7 @@ export default function SettingsView({
   onReviewRequest,
   reviewingCampaignId,
   onAccountDeleted,
+  focusSection = null,
 }: SettingsViewProps) {
   // Read theme and settings directly from localStorage or default
 
@@ -50,6 +53,17 @@ export default function SettingsView({
   const [selectedTicketId, setSelectedTicketId] = useState<string | null>(null);
   const selectedTicket = reviewTickets.find((t) => t.id === selectedTicketId) ?? null;
 
+  useEffect(() => {
+    if (!isOpen || focusSection !== 'ai') return;
+    const timer = window.setTimeout(() => {
+      document.getElementById('settings-ai-section')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [isOpen, focusSection]);
+
   if (!isOpen) return null;
 
   // Handle toggling visual theme
@@ -58,7 +72,7 @@ export default function SettingsView({
   };
 
   return (
-    <ModalOverlay className="fixed inset-0 bg-black/60 backdrop-blur-md z-[500] flex items-center justify-center p-4 overflow-y-auto font-sans">
+    <ModalOverlay className="fixed inset-0 bg-black/60 backdrop-blur-md z-[1200] flex items-center justify-center p-4 overflow-y-auto font-sans">
       
 
 
@@ -182,6 +196,9 @@ export default function SettingsView({
                   </button>
                 </div>
               </section>
+
+              {/* Subsection: Configuração de Assistente AI (BYOK) */}
+              <AiSettingsSection highlighted={focusSection === 'ai'} />
 
             </div>
 

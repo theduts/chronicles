@@ -32,6 +32,7 @@ import { usePendingReviewCount, pendingReviewBadgeLabel } from './hooks/useRevie
 import { useViewModeMutation } from './hooks/useViewModeMutation';
 import CountBadge from './components/common/CountBadge';
 import { ACCOUNT_DELETION_LOCAL_STORAGE_KEYS } from './utils/accountDeletion';
+import { clearUserAiConfig } from './utils/aiConfigStorage';
 
 export async function fetchCampaignsForRole(
   role: 'player' | 'dm',
@@ -138,7 +139,11 @@ function MainApp() {
     localStorage.setItem('daemon_theme_toggle', isDarkMode ? 'dark' : 'light');
   }, [isDarkMode]);
 
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const isSettingsOpen = useAppStore((s) => s.isSettingsOpen);
+  const settingsFocusSection = useAppStore((s) => s.settingsFocusSection);
+  const openSettingsModal = useAppStore((s) => s.openSettings);
+  const closeSettingsModal = useAppStore((s) => s.closeSettings);
+  const setIsSettingsOpen = (open: boolean) => (open ? openSettingsModal() : closeSettingsModal());
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     try {
@@ -488,6 +493,8 @@ function MainApp() {
   };
 
   const handleAccountDeleted = () => {
+    const deletedUserId = user?.id ?? null;
+    clearUserAiConfig(deletedUserId);
     ACCOUNT_DELETION_LOCAL_STORAGE_KEYS.forEach((key) => {
       try {
         localStorage.removeItem(key);
@@ -910,6 +917,7 @@ function MainApp() {
           isDarkMode={isDarkMode}
           setIsDarkMode={setIsDarkMode}
           onAccountDeleted={handleAccountDeleted}
+          focusSection={settingsFocusSection}
         />
       )}
       </AnimatePresence>

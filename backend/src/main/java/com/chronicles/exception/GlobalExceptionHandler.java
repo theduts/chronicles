@@ -2,6 +2,8 @@ package com.chronicles.exception;
 
 import lombok.extern.slf4j.Slf4j;
 import jakarta.servlet.http.HttpServletRequest;
+import com.chronicles.ai.service.AiRateLimitService;
+import com.chronicles.domain.User;
 import com.chronicles.security.ClientIpResolver;
 import com.chronicles.service.LoginRateLimitService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -12,6 +14,8 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.validation.FieldError;
 import org.springframework.web.ErrorResponse;
@@ -43,14 +47,20 @@ public class GlobalExceptionHandler {
     @Autowired
     private ClientIpResolver clientIpResolver;
 
+    @Autowired(required = false)
+    private AiRateLimitService aiRateLimitService;
+
     /**
      * Entrada do Spring para erros de validação de corpo. Requisições de login inválidas (400) contam na camada
      * por IP do rate limit (regra 39 do AGENTS.md); a resposta em si vem de {@link #handleValidationException}.
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ProblemDetail handleValidation(MethodArgumentNotValidException ex, HttpServletRequest request) {
-        if ("/api/auth/login".equals(request.getRequestURI())) {
+        String uri = request.getRequestURI();
+        if ("/api/auth/login".equals(uri)) {
             loginRateLimitService.recordInvalidRequest(clientIpResolver.resolve(request));
+        } else {
+            recordAiInvalidRequestIfApplicable(uri);
         }
         return handleValidationException(ex);
     }
@@ -203,6 +213,9 @@ public class GlobalExceptionHandler {
         problemDetail.setType(URI.create("https://chronicles.rpg/errors/rate-limited"));
         problemDetail.setProperty("timestamp", Instant.now());
         problemDetail.setProperty("retryAfterSeconds", ex.getRetryAfterSeconds());
+        if (ex.getCode() != null) {
+            problemDetail.setProperty("code", ex.getCode());
+        }
 
         return ResponseEntity
                 .status(HttpStatus.TOO_MANY_REQUESTS)
@@ -225,7 +238,10 @@ public class GlobalExceptionHandler {
 
     /** Corpo ausente ou JSON ilegível: erro do cliente, não 500 (WR-05). */
     @ExceptionHandler(HttpMessageNotReadableException.class)
-    public ProblemDetail handleUnreadableBody(HttpMessageNotReadableException ex) {
+    public ProblemDetail handleUnreadableBody(HttpMessageNotReadableException ex, HttpServletRequest request) {
+        if (request != null) {
+            recordAiInvalidRequestIfApplicable(request.getRequestURI());
+        }
         ProblemDetail problemDetail = ProblemDetail.forStatusAndDetail(
                 HttpStatus.BAD_REQUEST,
                 "Corpo da requisição ausente ou inválido"
@@ -234,6 +250,25 @@ public class GlobalExceptionHandler {
         problemDetail.setType(URI.create("https://chronicles.rpg/errors/bad-argument"));
         problemDetail.setProperty("timestamp", Instant.now());
         return problemDetail;
+    }
+
+    private void recordAiInvalidRequestIfApplicable(String uri) {
+        if (aiRateLimitService == null || uri == null) {
+            return;
+        }
+        AiRateLimitService.Action action = null;
+        if ("/api/ai/assist".equals(uri)) {
+            action = AiRateLimitService.Action.ASSIST;
+        } else if ("/api/ai/test".equals(uri)) {
+            action = AiRateLimitService.Action.TEST;
+        }
+        if (action == null) {
+            return;
+        }
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof User user && user.getId() != null) {
+            aiRateLimitService.recordInvalidRequest(user.getId(), action);
+        }
     }
 
     /**

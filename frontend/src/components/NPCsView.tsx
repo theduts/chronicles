@@ -22,6 +22,7 @@ import ConfirmDeleteModal from './ConfirmDeleteModal';
 import { ActionButton, SaveButton, AddButton, DeleteButton } from './ActionButtons';
 import ImageWithFallback from './ImageWithFallback';
 import ImageField from './ImageField';
+import AiAssistButton from './ai/AiAssistButton';
 import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
 import { uploadKeyToDiscard } from '../utils/imageField';
 import { isAdminUser } from '../utils/roles';
@@ -1271,9 +1272,41 @@ export default function NPCsView({ activeCampaignId, campaigns }: NPCsViewProps)
 
           {/* Description */}
           <div id="npc-field-description" className="flex flex-col gap-1.5">
-            <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
-              Descrição & História
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
+                Descrição & História
+              </label>
+              <AiAssistButton
+                targetType="NPC_DESCRIPTION"
+                fieldLabel="Descrição & História do NPC"
+                maxChars={TEXT_LIMITS.DESCRIPTION}
+                currentText={npcDescription}
+                getContext={(mode) =>
+                  mode === 'IMPROVE'
+                    ? {
+                        nome: npcName,
+                        raca: npcRace,
+                        papel: npcOccupation,
+                      }
+                    : {
+                        nome: npcName,
+                        raca: npcRace,
+                        papel: npcOccupation,
+                        campanha: campaigns.find((c) => c.id === npcCampaignId)?.name,
+                      }
+                }
+                onApply={(text) => {
+                  setNpcDescription(text);
+                  if (fieldErrors.description) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.description;
+                      return next;
+                    });
+                  }
+                }}
+              />
+            </div>
             <div className="w-full">
               <textarea
                 rows={3}

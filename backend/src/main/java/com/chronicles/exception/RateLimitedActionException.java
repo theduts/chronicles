@@ -8,10 +8,16 @@ public class RateLimitedActionException extends RuntimeException {
 
     private final String detail;
     private final long retryAfterSeconds;
+    private final String code;
 
     public RateLimitedActionException(String detail, long retryAfterSeconds) {
+        this(detail, retryAfterSeconds, null);
+    }
+
+    public RateLimitedActionException(String detail, long retryAfterSeconds, String code) {
         super(detail);
         this.detail = detail;
         this.retryAfterSeconds = retryAfterSeconds;
+        this.code = code;
     }
 }

@@ -9,6 +9,7 @@ import { AddButton, SaveButton } from './ActionButtons';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import ImageWithFallback from './ImageWithFallback';
 import ImageField from './ImageField';
+import AiAssistButton from './ai/AiAssistButton';
 import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
 import { uploadKeyToDiscard } from '../utils/imageField';
 import { isAdminUser } from '../utils/roles';
@@ -918,15 +919,50 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
 
                 {/* Narrative text */}
                 <div id="chronicle-edit-field-narrative" className="flex-1 flex flex-col min-h-[220px]">
-                  <div className="flex justify-between items-center mb-1">
+                  <div className="flex justify-between items-center gap-2 mb-1">
                     <label className="text-micro font-mono text-on-surface-variant font-bold uppercase tracking-wider block">
                       Diário de Relato Detalhado *
                     </label>
-                    {(editingData.fullText ?? displayChronicle.fullText ?? '').length >= TEXT_LIMITS.LONG && (
-                      <span className="text-micro font-mono text-red-500">
-                        {limitReachedLabel(TEXT_LIMITS.LONG)}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2 shrink-0">
+                      {(editingData.fullText ?? displayChronicle.fullText ?? '').length >= TEXT_LIMITS.LONG && (
+                        <span className="text-micro font-mono text-red-500">
+                          {limitReachedLabel(TEXT_LIMITS.LONG)}
+                        </span>
+                      )}
+                      <AiAssistButton
+                        targetType="CHRONICLE_DIARY"
+                        fieldLabel="Diário de Relato Detalhado"
+                        maxChars={TEXT_LIMITS.LONG}
+                        currentText={editingData.fullText ?? displayChronicle.fullText ?? ''}
+                        disabled={updateMutation.isPending}
+                        getContext={(mode) =>
+                          mode === 'IMPROVE'
+                            ? {
+                                titulo: editingData.title ?? displayChronicle.title,
+                                campanha: activeCampaign?.name,
+                              }
+                            : {
+                                sessao: displayChronicle.session,
+                                titulo: editingData.title ?? displayChronicle.title,
+                                localizacao: editingData.location ?? displayChronicle.location,
+                                data: editingData.date ?? displayChronicle.date,
+                                missaoOuEvento: editingData.majorEvent ?? displayChronicle.majorEvent,
+                                campanha: activeCampaign?.name,
+                                universo: activeCampaign?.universo,
+                              }
+                        }
+                        onApply={(text) => {
+                          setEditingData(prev => ({ ...prev, fullText: text }));
+                          if (editFieldErrors.narrative) {
+                            setEditFieldErrors(prev => {
+                              const next = { ...prev };
+                              delete next.narrative;
+                              return next;
+                            });
+                          }
+                        }}
+                      />
+                    </div>
                   </div>
                   <textarea
                     maxLength={TEXT_LIMITS.LONG}
@@ -1242,6 +1278,44 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
                   <>
                     {/* Mobile Inline Narrative textarea */}
                     <div className="md:hidden">
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <span className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
+                          Diário de Relato Detalhado *
+                        </span>
+                        <AiAssistButton
+                          targetType="CHRONICLE_DIARY"
+                          fieldLabel="Diário de Relato Detalhado"
+                          maxChars={TEXT_LIMITS.LONG}
+                          currentText={editingData.fullText ?? displayChronicle.fullText ?? ''}
+                          disabled={updateMutation.isPending}
+                          getContext={(mode) =>
+                            mode === 'IMPROVE'
+                              ? {
+                                  titulo: editingData.title ?? displayChronicle.title,
+                                  campanha: activeCampaign?.name,
+                                }
+                              : {
+                                  sessao: displayChronicle.session,
+                                  titulo: editingData.title ?? displayChronicle.title,
+                                  localizacao: editingData.location ?? displayChronicle.location,
+                                  data: editingData.date ?? displayChronicle.date,
+                                  missaoOuEvento: editingData.majorEvent ?? displayChronicle.majorEvent,
+                                  campanha: activeCampaign?.name,
+                                  universo: activeCampaign?.universo,
+                                }
+                          }
+                          onApply={(text) => {
+                            setEditingData(prev => ({ ...prev, fullText: text }));
+                            if (editFieldErrors.narrative) {
+                              setEditFieldErrors(prev => {
+                                const next = { ...prev };
+                                delete next.narrative;
+                                return next;
+                              });
+                            }
+                          }}
+                        />
+                      </div>
                       <textarea
                         maxLength={TEXT_LIMITS.LONG}
                         value={editingData.fullText ?? displayChronicle.fullText ?? ''}
@@ -1572,15 +1646,49 @@ export default function ChroniclesView({ userRole = 'player', onNavigateToHistor
 
           {/* Full Text area */}
           <div id="chronicle-create-field-narrative">
-            <div className="flex justify-between items-center mb-1.5">
+            <div className="flex justify-between items-center gap-2 mb-1.5">
               <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
                 Diário de Relato Detalhado *
               </label>
-              {newFullText.length >= TEXT_LIMITS.LONG && (
-                <span className="text-micro font-mono text-red-500">
-                  {limitReachedLabel(TEXT_LIMITS.LONG)}
-                </span>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {newFullText.length >= TEXT_LIMITS.LONG && (
+                  <span className="text-micro font-mono text-red-500">
+                    {limitReachedLabel(TEXT_LIMITS.LONG)}
+                  </span>
+                )}
+                <AiAssistButton
+                  targetType="CHRONICLE_DIARY"
+                  fieldLabel="Diário de Relato Detalhado"
+                  maxChars={TEXT_LIMITS.LONG}
+                  currentText={newFullText}
+                  disabled={createMutation.isPending}
+                  getContext={(mode) =>
+                    mode === 'IMPROVE'
+                      ? {
+                          titulo: newTitle,
+                          campanha: activeCampaign?.name,
+                        }
+                      : {
+                          sessao: autoSessionLabel,
+                          titulo: newTitle,
+                          localizacao: newLocation,
+                          data: newDate,
+                          campanha: activeCampaign?.name,
+                          universo: activeCampaign?.universo,
+                        }
+                  }
+                  onApply={(text) => {
+                    setNewFullText(text);
+                    if (createFieldErrors.narrative) {
+                      setCreateFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.narrative;
+                        return next;
+                      });
+                    }
+                  }}
+                />
+              </div>
             </div>
             <textarea
               required

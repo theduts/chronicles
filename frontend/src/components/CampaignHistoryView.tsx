@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import AiAssistButton from './ai/AiAssistButton';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   ArrowLeft,
@@ -2566,9 +2567,32 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
             </div>
 
             <div id="god-field-description">
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Descrição
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
+                  Descrição
+                </label>
+                <AiAssistButton
+                  targetType="LORE_DEITY"
+                  fieldLabel="Descrição da Divindade"
+                  maxChars={TEXT_LIMITS.DESCRIPTION}
+                  currentText={editGodDescription}
+                  getContext={(mode) =>
+                    mode === 'IMPROVE'
+                      ? { nome: editGodName, categoria: 'Divindade', campanha: activeCampaign?.name }
+                      : {
+                          nome: editGodName,
+                          subtitulo: editGodTitle,
+                          alinhamento: editGodAlignment,
+                          dominios: editGodDomains,
+                          simbologia: editGodSymbol,
+                          cultos: editGodWorshippers,
+                          campanha: activeCampaign?.name,
+                          universo: activeCampaign?.universo,
+                        }
+                  }
+                  onApply={(text) => setEditGodDescription(text)}
+                />
+              </div>
               <div className="w-full">
                 <textarea
                   rows={3}
@@ -2890,9 +2914,31 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
             </div>
 
             <div id="faction-field-description">
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Descrição
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
+                  Descrição
+                </label>
+                <AiAssistButton
+                  targetType="LORE_FACTION"
+                  fieldLabel="Descrição da Facção"
+                  maxChars={TEXT_LIMITS.DESCRIPTION}
+                  currentText={editFactionDescription}
+                  getContext={(mode) =>
+                    mode === 'IMPROVE'
+                      ? { nome: editFactionName, categoria: 'Facção', campanha: activeCampaign?.name }
+                      : {
+                          nome: editFactionName,
+                          lider: editFactionLeader,
+                          sede: editFactionHeadquarters,
+                          aliados: editFactionAllies,
+                          inimigos: editFactionEnemies,
+                          campanha: activeCampaign?.name,
+                          universo: activeCampaign?.universo,
+                        }
+                  }
+                  onApply={(text) => setEditFactionDescription(text)}
+                />
+              </div>
               <div className="w-full">
                 <textarea
                   rows={3}
@@ -3144,9 +3190,30 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
             </div>
 
             <div id="geo-field-description">
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Descrição
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
+                  Descrição
+                </label>
+                <AiAssistButton
+                  targetType="LORE_LOCATION"
+                  fieldLabel="Descrição do Local"
+                  maxChars={TEXT_LIMITS.DESCRIPTION}
+                  currentText={editGeoDescription}
+                  getContext={(mode) =>
+                    mode === 'IMPROVE'
+                      ? { nome: editGeoName, categoria: 'Local / Geografia', campanha: activeCampaign?.name }
+                      : {
+                          nome: editGeoName,
+                          regiao: editGeoRegion,
+                          clima: editGeoClimate,
+                          populacao: editGeoPopulation,
+                          campanha: activeCampaign?.name,
+                          universo: activeCampaign?.universo,
+                        }
+                  }
+                  onApply={(text) => setEditGeoDescription(text)}
+                />
+              </div>
               <div className="w-full">
                 <textarea
                   rows={3}
@@ -3358,9 +3425,27 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
             </div>
 
             <div id="map-field-description">
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                Descrição do Mapa
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
+                  Descrição do Mapa
+                </label>
+                <AiAssistButton
+                  targetType="LORE_MAP"
+                  fieldLabel="Descrição do Mapa"
+                  maxChars={TEXT_LIMITS.DESCRIPTION}
+                  currentText={editMapDescription}
+                  getContext={(mode) =>
+                    mode === 'IMPROVE'
+                      ? { titulo: editMapTitle, categoria: 'Mapa', campanha: activeCampaign?.name }
+                      : {
+                          titulo: editMapTitle,
+                          campanha: activeCampaign?.name,
+                          universo: activeCampaign?.universo,
+                        }
+                  }
+                  onApply={(text) => setEditMapDescription(text)}
+                />
+              </div>
               <div className="w-full">
                 <textarea
                   ref={mapDescRef}
@@ -3734,9 +3819,35 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
         <div className="flex-1 flex flex-col min-h-0 font-sans text-xs">
           {isDmUser && isEditingStory ? (
             <div className="flex-1 flex flex-col min-h-0 space-y-2">
-              <label className="block font-mono text-micro text-primary font-bold uppercase tracking-widest shrink-0">
-                Editar História da Campanha (Visível para todos)
-              </label>
+              <div className="flex items-center justify-between gap-2 shrink-0">
+                <label className="block font-mono text-micro text-primary font-bold uppercase tracking-widest">
+                  Editar História da Campanha (Visível para todos)
+                </label>
+                <AiAssistButton
+                  targetType="CAMPAIGN_HISTORY"
+                  fieldLabel="História da Campanha"
+                  maxChars={TEXT_LIMITS.LONG}
+                  currentText={editedStory}
+                  disabled={isSavingStory}
+                  getContext={(mode) =>
+                    mode === 'IMPROVE'
+                      ? {
+                          campanha: activeCampaign?.name,
+                          universo: activeCampaign?.universo,
+                        }
+                      : {
+                          campanha: activeCampaign?.name,
+                          subtitulo: activeCampaign?.subtitulo,
+                          universo: activeCampaign?.universo,
+                          sistema: activeCampaign?.system,
+                        }
+                  }
+                  onApply={(text) => {
+                    setEditedStory(text);
+                    if (storyError) setStoryError(null);
+                  }}
+                />
+              </div>
               <textarea
                 value={editedStory}
                 maxLength={TEXT_LIMITS.LONG}
@@ -3954,9 +4065,28 @@ export default function CampaignHistoryView({ onBack, userRole = 'player', campa
               </div>
 
               <div id="persona-field-description">
-                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest mb-1 block">
-                  Descrição
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest block">
+                    Descrição
+                  </label>
+                  <AiAssistButton
+                    targetType="LORE_PERSONA"
+                    fieldLabel="Descrição da Persona"
+                    maxChars={TEXT_LIMITS.DESCRIPTION}
+                    currentText={editPersonaDescription}
+                    getContext={(mode) =>
+                      mode === 'IMPROVE'
+                        ? { nome: editPersonaName, categoria: 'Persona', campanha: activeCampaign?.name }
+                        : {
+                            nome: editPersonaName,
+                            titulo: editPersonaTitle,
+                            campanha: activeCampaign?.name,
+                            universo: activeCampaign?.universo,
+                          }
+                    }
+                    onApply={(text) => setEditPersonaDescription(text)}
+                  />
+                </div>
                 <div className="w-full">
                   <textarea
                     rows={3}

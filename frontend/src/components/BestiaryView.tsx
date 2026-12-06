@@ -9,6 +9,7 @@ import ConfirmDeleteModal from './ConfirmDeleteModal';
 import { ActionButton, SaveButton, AddButton, DeleteButton } from './ActionButtons';
 import { ListRowSkeleton } from './ui/Skeleton';
 import { TEXT_LIMITS, limitReachedLabel } from '../constants/textLimits';
+import AiAssistButton from './ai/AiAssistButton';
 import { extractFieldErrors, showApiErrorToast } from '../hooks/useApiErrorToast';
 
 export function CreatureIcon({ tipo, className = "w-5 h-5" }: { tipo?: string; className?: string }) {
@@ -1505,9 +1506,36 @@ export default function BestiaryView({ activeCampaignId, campaigns }: BestiaryVi
 
             {/* Description */}
             <div className="flex flex-col gap-1.5">
-              <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
-                Descrição Geral & Lore
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="font-sans text-micro font-bold text-on-surface-variant uppercase tracking-widest">
+                  Descrição Geral & Lore
+                </label>
+                <AiAssistButton
+                  targetType="BESTIARY_LORE"
+                  fieldLabel="Descrição Geral & Lore"
+                  maxChars={TEXT_LIMITS.DESCRIPTION}
+                  currentText={description}
+                  getContext={(mode) =>
+                    mode === 'IMPROVE'
+                      ? {
+                          nome: name,
+                          tipo,
+                        }
+                      : {
+                          nome: name,
+                          tipo,
+                          pv: hp,
+                          ip: ip,
+                          deslocamento,
+                          atributos: { FR: fr, CON: con, DEX: dex, AGI: agi, INT: int, WILL: will, PER: per, CAR: car },
+                        }
+                  }
+                  onApply={(text) => {
+                    setDescription(text);
+                    if (fieldErrors) setFieldErrors(null);
+                  }}
+                />
+              </div>
               <div className="w-full">
               <textarea
                 maxLength={TEXT_LIMITS.DESCRIPTION}

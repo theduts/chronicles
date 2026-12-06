@@ -96,6 +96,16 @@ security:
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:4000,http://localhost:5173}
 
+# AI Assistant stateless proxy configuration (BYOK)
+chronicles:
+  ai:
+    connect-timeout-ms: ${AI_CONNECT_TIMEOUT_MS:5000}
+    read-timeout-ms: ${AI_READ_TIMEOUT_MS:50000}
+    assist-max-per-minute: ${AI_ASSIST_MAX_PER_MINUTE:20}
+    test-max-per-minute: ${AI_TEST_MAX_PER_MINUTE:10}
+    max-improve-input-chars: ${AI_MAX_IMPROVE_INPUT_CHARS:15000}
+    max-context-chars: ${AI_MAX_CONTEXT_CHARS:10000}
+
 # Logging configuration
 logging:
   level:

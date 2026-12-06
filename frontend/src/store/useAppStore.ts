@@ -21,11 +21,16 @@ interface AppState {
   // Não persistido: indica que a sessão (modo/campanhas) foi confirmada com o servidor nesta carga
   sessionSynced: boolean;
   characterUnderEditId: string | null;
+  // Não persistido: controle global da modal de Configurações (permite abrir sobre modais abertas)
+  isSettingsOpen: boolean;
+  settingsFocusSection: 'ai' | null;
   setToken: (token: string | null) => void;
   setUser: (user: User | null) => void;
   setActiveScreen: (screen: ActiveScreen) => void;
   setViewRole: (role: 'player' | 'dm') => void;
   setCharacterUnderEditId: (id: string | null) => void;
+  openSettings: (focusSection?: 'ai') => void;
+  closeSettings: () => void;
   toggleViewRole: () => void;
   setLastCampaign: (role: 'player' | 'dm', campaignId: string | null) => void;
   syncSession: (session: LoginSession | null) => void;
@@ -50,11 +55,17 @@ export const useAppStore = create<AppState>()(
       lastCampaignPlayer: null,
       sessionSynced: false,
       characterUnderEditId: null,
+      isSettingsOpen: false,
+      settingsFocusSection: null,
       setToken: (token) => set({ token }),
       setUser: (user) => set({ user }),
       setActiveScreen: (activeScreen) => set({ activeScreen }),
       setViewRole: (viewRole) => set({ viewRole }),
       setCharacterUnderEditId: (characterUnderEditId) => set({ characterUnderEditId }),
+      openSettings: (focusSection) =>
+        set({ isSettingsOpen: true, settingsFocusSection: focusSection ?? null }),
+      closeSettings: () =>
+        set({ isSettingsOpen: false, settingsFocusSection: null }),
       setLastCampaign: (role, campaignId) =>
         set(role === 'dm' ? { lastCampaignDm: campaignId } : { lastCampaignPlayer: campaignId }),
       syncSession: (session) =>
@@ -103,6 +114,8 @@ export const useAppStore = create<AppState>()(
           sessionSynced: false,
           activeScreen: 'login',
           characterUnderEditId: null,
+          isSettingsOpen: false,
+          settingsFocusSection: null,
         }),
     }),
     {

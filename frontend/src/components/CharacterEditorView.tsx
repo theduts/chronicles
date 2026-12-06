@@ -15,6 +15,8 @@ import { deleteImage } from '../services/api/upload';
 import { updateCharacterPortrait, removeCharacterPortrait, updateCharacterCampaign, updateCharacterLiveStats, CharacterLiveStatsPayload } from '../hooks/useCharacterMutations';
 import { showApiErrorToast } from '../hooks/useApiErrorToast';
 import ImageField from './ImageField';
+import AiAssistButton from './ai/AiAssistButton';
+import { buildCharacterBackgroundContext } from '../utils/aiContextBuilders';
 import { isAdminUser } from '../utils/roles';
 import {
   MAGIC_PATHS,
@@ -10000,13 +10002,54 @@ export default function CharacterEditorView({
           </h3>
           <div className="w-24 flex justify-end">
             {!isLocked && (
-              <button
-                type="button"
-                className="flex items-center justify-center p-1.5 border border-primary/30 bg-surface-container/5 hover:bg-surface-container/15 text-primary hover:border-primary transition-all cursor-pointer active:scale-95"
-                title="Melhorar com Inteligência Artificial"
-              >
-                <span className="material-symbols-outlined text-[13px] text-primary">auto_awesome</span>
-              </button>
+              <AiAssistButton
+                targetType="CHARACTER_BACKGROUND"
+                fieldLabel="Background / História do Personagem"
+                maxChars={TEXT_LIMITS.LONG}
+                currentText={editedChar.background || ''}
+                getContext={(mode) => {
+                  const attrs = editedChar.attributes
+                    ? {
+                        CON: editedChar.attributes.con?.valorAmpliado,
+                        FOR: editedChar.attributes.for?.valorAmpliado,
+                        DES: editedChar.attributes.des?.valorAmpliado,
+                        AGI: editedChar.attributes.agi?.valorAmpliado,
+                        INT: editedChar.attributes.int?.valorAmpliado,
+                        PER: editedChar.attributes.per?.valorAmpliado,
+                        WILL: editedChar.attributes.will?.valorAmpliado,
+                        CAR: editedChar.attributes.car?.valorAmpliado,
+                      }
+                    : undefined;
+                  const skills = (editedChar.skills || []).map((s) => ({
+                    name: s.chosenSubgroup ? `${s.group} (${s.chosenSubgroup})` : s.group,
+                    value: Number(String(s.total ?? '').replace(/[^0-9-]/g, '')) || undefined,
+                  }));
+                  const enhancements = [
+                    ...(editedChar.aprimoramentosPositivos || []),
+                    ...(editedChar.aprimoramentosNegativos || []),
+                  ];
+                  return buildCharacterBackgroundContext(
+                    {
+                      name: editedChar.name,
+                      race: editedChar.race,
+                      class: editedChar.classKit,
+                      gender: editedChar.sex,
+                      age: editedChar.age,
+                      height: editedChar.height,
+                      weight: editedChar.weight,
+                      alignment: editedChar.alinhamento,
+                      level: editedChar.level,
+                      attributes: attrs,
+                      skills,
+                      enhancements,
+                    },
+                    mode
+                  );
+                }}
+                onApply={(text) => {
+                  setEditedChar((prev) => ({ ...prev, background: text }));
+                }}
+              />
             )}
           </div>
         </div>
