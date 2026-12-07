@@ -91,7 +91,7 @@ Para validar a compatibilidade de ponta a ponta com o Supabase antes do lançame
    - Presença ou ausência de `X-Content-Type-Options: nosniff`
 5. Tente realizar um upload direto com MIME inválido (ex: `.txt` ou `.webp`) e um arquivo superior a 5 MB no Supabase e comprove que o bucket os rejeita.
 6. Registre os resultados e cabeçalhos no documento `VERIFICATION.md` da fase.
-   *(Nota: Se houver qualquer incompatibilidade da biblioteca MinIO Java com a API S3 do Supabase, o isolamento em `FileStorageService` permite substituição de client sem impactar controladores ou regras de negócio — D-14).*
+   *(Nota: o cliente Java do MinIO recusava o endpoint do Supabase, que tem caminho (`no path allowed in endpoint`). O backend usa o AWS SDK v2 (`S3Config` + `S3FileStorageService`, com path-style e checksums só quando exigidos), que funciona com o Supabase e com o MinIO local; `S3EndpointWithPathTest` cobre o endpoint com caminho. As propriedades mantêm o prefixo `minio.*`/`MINIO_*` por compatibilidade.)*
 
 ---
 

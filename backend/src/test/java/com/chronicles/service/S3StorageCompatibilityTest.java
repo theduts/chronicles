@@ -48,7 +48,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
-class MinioStorageCompatibilityTest {
+class S3StorageCompatibilityTest {
 
     @Container
     static GenericContainer<?> minioContainer = new GenericContainer<>(DockerImageName.parse("quay.io/minio/minio:latest"))
@@ -78,7 +78,7 @@ class MinioStorageCompatibilityTest {
     private FileStorageService fileStorageService;
 
     @Autowired
-    private MinioFileStorageService minioFileStorageService;
+    private S3FileStorageService s3FileStorageService;
 
     @Autowired
     private UserRepository userRepository;
@@ -196,7 +196,7 @@ class MinioStorageCompatibilityTest {
     @Test
     @DisplayName("bootstrapBucket is idempotent: calling a second time does not throw")
     void bootstrapBucket_isIdempotent() {
-        assertThatCode(() -> minioFileStorageService.bootstrapBucket())
+        assertThatCode(() -> s3FileStorageService.bootstrapBucket())
                 .doesNotThrowAnyException();
     }
 

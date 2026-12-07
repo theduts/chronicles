@@ -22,7 +22,7 @@
 		<mapstruct.version>1.5.5.Final</mapstruct.version>
 		<jjwt.version>0.12.5</jjwt.version>
 		<lombok.version>1.18.38</lombok.version>
-		<minio.version>8.5.7</minio.version>
+		<aws-sdk.version>2.60.0</aws-sdk.version>
 		<testcontainers.version>1.21.4</testcontainers.version>
 		<imageio-webp.version>3.12.0</imageio-webp.version>
 	</properties>
@@ -110,11 +110,34 @@
 			<optional>true</optional>
 		</dependency>
 
-		<!-- MinIO / S3 Object Storage -->
+		<!-- Armazenamento S3 (Supabase Storage em produção, MinIO local). O AWS SDK aceita endpoint com caminho
+		     (https://<ref>.supabase.co/storage/v1/s3), que o cliente Java do MinIO recusa. -->
 		<dependency>
-			<groupId>io.minio</groupId>
-			<artifactId>minio</artifactId>
-			<version>${minio.version}</version>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>s3</artifactId>
+			<version>${aws-sdk.version}</version>
+			<exclusions>
+				<!-- Só o cliente HTTP síncrono do JDK (url-connection-client) é usado. O apache5-client traria o
+				     Apache HttpClient 5, que o Spring passaria a preferir no RestTemplate/TestRestTemplate (e que
+				     repete requisições sozinho ao receber 429/503 com Retry-After). -->
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache5-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>apache-client</artifactId>
+				</exclusion>
+				<exclusion>
+					<groupId>software.amazon.awssdk</groupId>
+					<artifactId>netty-nio-client</artifactId>
+				</exclusion>
+			</exclusions>
+		</dependency>
+		<dependency>
+			<groupId>software.amazon.awssdk</groupId>
+			<artifactId>url-connection-client</artifactId>
+			<version>${aws-sdk.version}</version>
 		</dependency>
 
 		<!-- TwelveMonkeys WebP ImageIO plugin -->

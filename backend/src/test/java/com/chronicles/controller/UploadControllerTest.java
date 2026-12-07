@@ -7,8 +7,7 @@ import com.chronicles.domain.User;
 import com.chronicles.repository.MediaAssetRepository;
 import com.chronicles.repository.UserRepository;
 import com.chronicles.security.JwtService;
-import io.minio.MinioClient;
-import io.minio.RemoveObjectArgs;
+import com.chronicles.service.FileStorageService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -62,13 +61,10 @@ class UploadControllerTest {
     private JwtService jwtService;
 
     @Autowired
-    private MinioClient minioClient;
+    private FileStorageService fileStorageService;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
-
-    @Value("${minio.bucket-name}")
-    private String bucketName;
 
     @Value("${media.public-base-url:http://localhost:9000/chronicles}")
     private String publicBaseUrl;
@@ -94,12 +90,7 @@ class UploadControllerTest {
     void tearDown() {
         if (uploadedKey != null) {
             try {
-                minioClient.removeObject(
-                        RemoveObjectArgs.builder()
-                                .bucket(bucketName)
-                                .object(uploadedKey)
-                                .build()
-                );
+                fileStorageService.remove(uploadedKey);
             } catch (Exception ignored) {}
         }
         if (testUser != null) {
