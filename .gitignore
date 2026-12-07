@@ -42,6 +42,7 @@ Thumbs.db
 *.iml
 notes.md
 milestoneDecisions.md
+prod_deploy.md
 
 #Harness
 .agents/
